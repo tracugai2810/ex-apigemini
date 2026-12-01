@@ -52,23 +52,38 @@ const MOB_DEFAULT_SETTINGS = {
   selfUrl: 'https://script.google.com/macros/s/AKfycbzDk2MwmRuYkdKxWndwRFa0caD7apL6k6gLW71pfQbtGQipFz6yiar3xFXhDuZq_PIAvQ/exec',
   luchaoUrl: 'https://dshc-luc-hao.vercel.app/',
   geminiApiKey: '',
-  geminiModel: 'gemini-3.5-flash-lite',
+  geminiModel: 'gemini-3.7-flash',
   geminiBaseUrl: '',
+  customGeminiModels: [],
+  hiddenBuiltinModels: [],
+  vilaoBaseUrl: 'https://api.vilao.ai/v1',
+  vilaoApiKey: '',
+  externalModels: [],
+  slotOtherModel: '',
+  slotRewriteModel: '',
+  slotProfileModel: '',
+  otherType: 'openai_compatible',
   aiTemperature: '',
   aiTopP: '',
-  customAiBaseUrl: 'https://api.z.ai/api/paas/v4',
+  customAiBaseUrl: 'https://api.vilao.ai/v1',
   customAiApiKey: '',
-  customAiModel: 'glm-4.7-flash',
+  customAiModel: '',
   rewriteType: 'gemini',
   rewriteBaseUrl: '',
   rewriteApiKey: '',
   rewriteModel: 'gemini-3.5-flash-lite',
+  rewriteGeminiModel: 'gemini-3.5-flash-lite',
+  rewriteGeminiApiKey: '',
   rewriteTemperature: '',
   rewriteTopP: '',
   profileType: 'gemini',
   profileBaseUrl: '',
   profileApiKey: '',
-  profileModel: 'gemini-3.5-flash-lite'
+  profileModel: 'gemini-3.5-flash-lite',
+  profileGeminiModel: 'gemini-3.5-flash-lite',
+  profileGeminiApiKey: '',
+  aiPoolMigrated: false,
+  aiSettingsUpdatedAt: 0
 };
 
 // ===================================================================
@@ -196,6 +211,15 @@ function doGet(e) {
         .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
     }
 
+    // Đọc cài đặt AI dùng chung để đồng bộ PC <-> Mobile
+    if (action === "get_ai_settings") {
+      const s = getMobileSettings_();
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        aiSettings: extractSharedAiSettings_(s)
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
     const convId = String(params.convId || "").trim();
     if (!convId || convId === "default") {
       return ContentService.createTextOutput(JSON.stringify({ success: true, data: [], updatedAt: "" })).setMimeType(ContentService.MimeType.JSON);
@@ -313,6 +337,19 @@ function doPost(e) {
       return ContentService.createTextOutput(JSON.stringify({ success: true, time: nowStr })).setMimeType(ContentService.MimeType.JSON);
     }
 
+    // 1b. ĐỒNG BỘ CÀI ĐẶT MODEL AI TỪ EXTENSION PC SANG MOBILE
+    if (body.action === "sync_ai_settings") {
+      const incoming = (body.aiSettings && typeof body.aiSettings === "object") ? body.aiSettings : null;
+      if (!incoming) {
+        return ContentService.createTextOutput(JSON.stringify({ success: false, error: "Invalid aiSettings" })).setMimeType(ContentService.MimeType.JSON);
+      }
+      const saved = applyRemoteAiSettingsOnMobile_(incoming, body.allowClearKeys === true);
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        aiSettings: extractSharedAiSettings_(saved)
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
     // 2. ĐỒNG BỘ KHÁCH GẮN NHÃN "MOBILE" TỪ PROJECT BDSD -> LỌC SERI & 5 TIN CUỐI
     if (body.action === "sync_mobile_tagged") {
       const result = handleSyncMobileTagged_(body);
@@ -353,6 +390,300 @@ function doPost(e) {
 // ===================================================================
 // 4. QUẢN LÝ DANH SÁCH KHÁCH MOBILE & CÀI ĐẶT (PropertiesService)
 // ===================================================================
+const MOB_BUILTIN_GEMINI_MODELS = [
+  { value: 'gemini-3.7-flash', label: 'Gemini 3.7 Flash — Mới nhất' },
+  { value: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite — 500 lượt/ngày' },
+  { value: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite — 500 lượt/ngày' },
+  { value: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash — 20 lượt/ngày' },
+  { value: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash — 20 lượt/ngày' },
+  { value: 'gemini-3-flash', label: 'Gemini 3 Flash — 20 lượt/ngày' },
+  { value: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite — 20 lượt/ngày' },
+  { value: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash — 20 lượt/ngày' }
+];
+
+const MOB_SHARED_AI_KEYS = [
+  'geminiApiKey', 'customGeminiModels', 'hiddenBuiltinModels',
+  'vilaoBaseUrl', 'vilaoApiKey', 'externalModels',
+  'geminiModel', 'slotOtherModel', 'slotRewriteModel', 'slotProfileModel',
+  'otherType', 'customAiBaseUrl', 'customAiApiKey', 'customAiModel',
+  'rewriteType', 'rewriteBaseUrl', 'rewriteApiKey', 'rewriteModel', 'rewriteGeminiModel', 'rewriteGeminiApiKey',
+  'profileType', 'profileBaseUrl', 'profileApiKey', 'profileModel', 'profileGeminiModel', 'profileGeminiApiKey',
+  'aiTemperature', 'aiTopP', 'rewriteTemperature', 'rewriteTopP',
+  'aiPoolMigrated', 'aiSettingsUpdatedAt'
+];
+
+function cleanMobBaseUrl_(url) {
+  return String(url || '')
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/chat\/completions$/i, '')
+    .replace(/\/+$/, '');
+}
+
+function isMobVilaoUrl_(url) {
+  const c = cleanMobBaseUrl_(url).toLowerCase();
+  return c.indexOf('vilao.ai') !== -1 || c.indexOf('villao') !== -1;
+}
+
+function hasMobAnyAiKey_(obj) {
+  if (!obj) return false;
+  if (String(obj.geminiApiKey || '').trim()) return true;
+  if (String(obj.vilaoApiKey || '').trim()) return true;
+  if (String(obj.customAiApiKey || '').trim()) return true;
+  if (String(obj.rewriteApiKey || '').trim()) return true;
+  if (String(obj.profileApiKey || '').trim()) return true;
+  if (Array.isArray(obj.externalModels)) {
+    for (let i = 0; i < obj.externalModels.length; i++) {
+      if (obj.externalModels[i] && String(obj.externalModels[i].apiKey || '').trim()) return true;
+    }
+  }
+  return false;
+}
+
+function ensureMobGeminiInList_(customList, hiddenList, code) {
+  const cleanCode = String(code || '').trim();
+  if (!cleanCode) return;
+  let isBuiltin = false;
+  for (let i = 0; i < MOB_BUILTIN_GEMINI_MODELS.length; i++) {
+    if (MOB_BUILTIN_GEMINI_MODELS[i].value === cleanCode) { isBuiltin = true; break; }
+  }
+  if (isBuiltin) {
+    const idx = hiddenList.indexOf(cleanCode);
+    if (idx !== -1) hiddenList.splice(idx, 1);
+  } else {
+    let exists = false;
+    for (let j = 0; j < customList.length; j++) {
+      if (customList[j] && customList[j].value === cleanCode) { exists = true; break; }
+    }
+    if (!exists) customList.push({ value: cleanCode, label: cleanCode });
+  }
+}
+
+function resolveMobSlotToFlat_(state, slotVal) {
+  const val = String(slotVal || '').trim();
+  if (val.indexOf('gem:') === 0) {
+    return {
+      type: 'gemini',
+      baseUrl: '',
+      apiKey: state.geminiApiKey,
+      model: val.slice(4) || 'gemini-3.5-flash-lite'
+    };
+  }
+  const exts = Array.isArray(state.externalModels) ? state.externalModels : [];
+  for (let i = 0; i < exts.length; i++) {
+    if (exts[i] && exts[i].id === val) {
+      return {
+        type: 'openai_compatible',
+        baseUrl: cleanMobBaseUrl_(exts[i].baseUrl || state.vilaoBaseUrl || 'https://api.vilao.ai/v1'),
+        apiKey: String(exts[i].apiKey || state.vilaoApiKey || '').trim(),
+        model: String(exts[i].model || '').trim()
+      };
+    }
+  }
+  return {
+    type: 'gemini',
+    baseUrl: '',
+    apiKey: state.geminiApiKey,
+    model: state.geminiModel || 'gemini-3.5-flash-lite'
+  };
+}
+
+function normalizeAndMigrateMobileSettings_(raw) {
+  const merged = Object.assign({}, MOB_DEFAULT_SETTINGS, raw || {});
+  const customGemini = [];
+  const hiddenBuiltin = Array.isArray(merged.hiddenBuiltinModels) ? merged.hiddenBuiltinModels.slice() : [];
+  if (Array.isArray(merged.customGeminiModels)) {
+    for (let i = 0; i < merged.customGeminiModels.length; i++) {
+      const it = merged.customGeminiModels[i];
+      if (!it) continue;
+      const val = typeof it === 'string' ? it.trim() : String(it.value || '').trim();
+      const lbl = typeof it === 'string' ? val : (String(it.label || val).replace(/^✏️\s*/, '').trim() || val);
+      if (val && !customGemini.some(function(x) { return x.value === val; })) {
+        customGemini.push({ value: val, label: lbl });
+      }
+    }
+  }
+
+  let vilaoBase = cleanMobBaseUrl_(merged.vilaoBaseUrl) || 'https://api.vilao.ai/v1';
+  let vilaoKey = String(merged.vilaoApiKey || '').trim();
+  const extModels = [];
+
+  function pushExt(id, model, label, baseUrl, apiKey) {
+    const cleanMod = String(model || '').trim();
+    const cleanUrl = cleanMobBaseUrl_(baseUrl);
+    const cleanKey = String(apiKey || '').trim();
+    if (!cleanMod) return '';
+    if (isMobVilaoUrl_(cleanUrl)) {
+      if (cleanUrl) vilaoBase = cleanUrl;
+      if (cleanKey && !vilaoKey) vilaoKey = cleanKey;
+    }
+    const dedupe = (isMobVilaoUrl_(cleanUrl) || !cleanUrl ? 'vilao' : cleanUrl) + '::' + cleanMod;
+    for (let i = 0; i < extModels.length; i++) {
+      if (extModels[i]._dedupe === dedupe) {
+        if (cleanKey && !isMobVilaoUrl_(cleanUrl) && !extModels[i].apiKey) extModels[i].apiKey = cleanKey;
+        return extModels[i].id;
+      }
+    }
+    const newId = id || ('ext_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+    const entry = {
+      id: newId,
+      model: cleanMod,
+      label: String(label || cleanMod).trim() || cleanMod,
+      _dedupe: dedupe
+    };
+    if (cleanUrl && !isMobVilaoUrl_(cleanUrl)) {
+      entry.baseUrl = cleanUrl;
+      if (cleanKey) entry.apiKey = cleanKey;
+    }
+    extModels.push(entry);
+    return newId;
+  }
+
+  const alreadyMigrated = Boolean(merged.aiPoolMigrated || (merged.slotOtherModel && merged.slotRewriteModel && merged.slotProfileModel));
+
+  if (alreadyMigrated || (Array.isArray(merged.externalModels) && merged.externalModels.length > 0)) {
+    const srcExts = Array.isArray(merged.externalModels) ? merged.externalModels : [];
+    for (let i = 0; i < srcExts.length; i++) {
+      const m = srcExts[i];
+      if (!m || !m.model) continue;
+      pushExt(m.id, m.model, m.label || m.model, m.baseUrl || vilaoBase, m.apiKey || vilaoKey);
+    }
+  } else {
+    const hasCustomBase = Boolean(cleanMobBaseUrl_(merged.customAiBaseUrl));
+    if (merged.otherType !== 'gemini' && hasCustomBase && merged.customAiModel && (merged.customAiApiKey || isMobVilaoUrl_(merged.customAiBaseUrl))) {
+      pushExt('', merged.customAiModel, merged.customAiModel, merged.customAiBaseUrl, merged.customAiApiKey);
+    }
+    if (merged.rewriteType === 'openai_compatible' && merged.rewriteModel) {
+      pushExt('', merged.rewriteModel, merged.rewriteModel, merged.rewriteBaseUrl, merged.rewriteApiKey);
+    }
+    if (merged.profileType === 'openai_compatible' && merged.profileModel) {
+      pushExt('', merged.profileModel, merged.profileModel, merged.profileBaseUrl, merged.profileApiKey);
+    }
+  }
+
+  for (let i = 0; i < extModels.length; i++) {
+    delete extModels[i]._dedupe;
+  }
+
+  const gemKey = String(merged.geminiApiKey || merged.rewriteGeminiApiKey || merged.profileGeminiApiKey || '').trim();
+  const gemModel = String(merged.geminiModel || 'gemini-3.7-flash').trim() || 'gemini-3.7-flash';
+  ensureMobGeminiInList_(customGemini, hiddenBuiltin, gemModel);
+
+  function findExtId(mod, base) {
+    const cm = String(mod || '').trim();
+    const cb = cleanMobBaseUrl_(base);
+    for (let i = 0; i < extModels.length; i++) {
+      const m = extModels[i];
+      if (m.model === cm && (!cb || cleanMobBaseUrl_(m.baseUrl || vilaoBase) === cb)) return m.id;
+    }
+    return '';
+  }
+
+  function isValidSlot(sv) {
+    const s = String(sv || '').trim();
+    if (!s) return false;
+    if (s.indexOf('gem:') === 0) {
+      const code = s.slice(4);
+      if (hiddenBuiltin.indexOf(code) !== -1) return false;
+      for (let i = 0; i < MOB_BUILTIN_GEMINI_MODELS.length; i++) {
+        if (MOB_BUILTIN_GEMINI_MODELS[i].value === code) return true;
+      }
+      for (let j = 0; j < customGemini.length; j++) {
+        if (customGemini[j].value === code) return true;
+      }
+      return false;
+    }
+    for (let k = 0; k < extModels.length; k++) {
+      if (extModels[k].id === s) return true;
+    }
+    return false;
+  }
+
+  let slotOther = String(merged.slotOtherModel || '').trim();
+  if (!isValidSlot(slotOther)) {
+    if (merged.otherType === 'gemini' && merged.customAiModel) {
+      ensureMobGeminiInList_(customGemini, hiddenBuiltin, merged.customAiModel);
+      slotOther = 'gem:' + merged.customAiModel;
+    } else {
+      const eid = findExtId(merged.customAiModel, merged.customAiBaseUrl);
+      slotOther = eid || (extModels.length > 0 ? extModels[0].id : ('gem:' + gemModel));
+    }
+  }
+
+  let slotRewrite = String(merged.slotRewriteModel || '').trim();
+  if (!isValidSlot(slotRewrite)) {
+    if (merged.rewriteType === 'openai_compatible' && merged.rewriteModel) {
+      slotRewrite = findExtId(merged.rewriteModel, merged.rewriteBaseUrl) || 'gem:gemini-3.5-flash-lite';
+    } else {
+      const rwM = String(merged.rewriteModel || merged.rewriteGeminiModel || 'gemini-3.5-flash-lite').trim() || 'gemini-3.5-flash-lite';
+      ensureMobGeminiInList_(customGemini, hiddenBuiltin, rwM);
+      slotRewrite = 'gem:' + rwM;
+    }
+  }
+
+  let slotProfile = String(merged.slotProfileModel || '').trim();
+  if (!isValidSlot(slotProfile)) {
+    if (merged.profileType === 'openai_compatible' && merged.profileModel) {
+      slotProfile = findExtId(merged.profileModel, merged.profileBaseUrl) || 'gem:gemini-3.5-flash-lite';
+    } else {
+      const prM = String(merged.profileModel || merged.profileGeminiModel || 'gemini-3.5-flash-lite').trim() || 'gemini-3.5-flash-lite';
+      ensureMobGeminiInList_(customGemini, hiddenBuiltin, prM);
+      slotProfile = 'gem:' + prM;
+    }
+  }
+
+  const state = {
+    geminiApiKey: gemKey,
+    customGeminiModels: customGemini,
+    hiddenBuiltinModels: hiddenBuiltin,
+    vilaoBaseUrl: vilaoBase,
+    vilaoApiKey: vilaoKey,
+    externalModels: extModels,
+    geminiModel: gemModel,
+    slotOtherModel: slotOther,
+    slotRewriteModel: slotRewrite,
+    slotProfileModel: slotProfile,
+    aiSettingsUpdatedAt: Number(merged.aiSettingsUpdatedAt || 0)
+  };
+
+  const otherFlat = resolveMobSlotToFlat_(state, slotOther);
+  const rwFlat = resolveMobSlotToFlat_(state, slotRewrite);
+  const profFlat = resolveMobSlotToFlat_(state, slotProfile);
+
+  return Object.assign({}, merged, state, {
+    otherType: otherFlat.type,
+    customAiBaseUrl: otherFlat.type === 'openai_compatible' ? otherFlat.baseUrl : '',
+    customAiApiKey: otherFlat.type === 'openai_compatible' ? otherFlat.apiKey : '',
+    customAiModel: otherFlat.model,
+    rewriteType: rwFlat.type,
+    rewriteBaseUrl: rwFlat.baseUrl,
+    rewriteApiKey: rwFlat.type === 'openai_compatible' ? rwFlat.apiKey : '',
+    rewriteModel: rwFlat.model,
+    rewriteGeminiModel: rwFlat.type === 'gemini' ? rwFlat.model : '',
+    rewriteGeminiApiKey: '',
+    profileType: profFlat.type,
+    profileBaseUrl: profFlat.baseUrl,
+    profileApiKey: profFlat.type === 'openai_compatible' ? profFlat.apiKey : '',
+    profileModel: profFlat.model,
+    profileGeminiModel: profFlat.type === 'gemini' ? profFlat.model : '',
+    profileGeminiApiKey: '',
+    aiTemperature: '',
+    aiTopP: '',
+    rewriteTemperature: '',
+    rewriteTopP: '',
+    aiPoolMigrated: true
+  });
+}
+
+function extractSharedAiSettings_(fullSettings) {
+  const out = {};
+  for (let i = 0; i < MOB_SHARED_AI_KEYS.length; i++) {
+    const k = MOB_SHARED_AI_KEYS[i];
+    if (fullSettings && fullSettings[k] !== undefined) out[k] = fullSettings[k];
+  }
+  return out;
+}
+
 function getMobileSettings_() {
   const store = PropertiesService.getScriptProperties();
   let saved = {};
@@ -360,15 +691,34 @@ function getMobileSettings_() {
     const raw = store.getProperty(MOB_PROP_KEYS.SETTINGS);
     if (raw) saved = JSON.parse(raw) || {};
   } catch (e) {}
-  return Object.assign({}, MOB_DEFAULT_SETTINGS, saved);
+  return normalizeAndMigrateMobileSettings_(saved);
 }
 
 function saveMobileSettings_(newSettings) {
   const store = PropertiesService.getScriptProperties();
   const current = getMobileSettings_();
-  const merged = Object.assign({}, current, newSettings || {});
-  store.setProperty(MOB_PROP_KEYS.SETTINGS, JSON.stringify(merged));
-  return merged;
+  const input = Object.assign({}, newSettings || {});
+  input.aiSettingsUpdatedAt = Date.now();
+  const normalized = normalizeAndMigrateMobileSettings_(Object.assign({}, current, input));
+  store.setProperty(MOB_PROP_KEYS.SETTINGS, JSON.stringify(normalized));
+  return normalized;
+}
+
+function applyRemoteAiSettingsOnMobile_(incoming, allowClearKeys) {
+  const store = PropertiesService.getScriptProperties();
+  const current = getMobileSettings_();
+  if (hasMobAnyAiKey_(current) && !hasMobAnyAiKey_(incoming) && !allowClearKeys) {
+    return current;
+  }
+  const patch = {};
+  for (let i = 0; i < MOB_SHARED_AI_KEYS.length; i++) {
+    const k = MOB_SHARED_AI_KEYS[i];
+    if (incoming && incoming[k] !== undefined) patch[k] = incoming[k];
+  }
+  if (!patch.aiSettingsUpdatedAt) patch.aiSettingsUpdatedAt = Date.now();
+  const normalized = normalizeAndMigrateMobileSettings_(Object.assign({}, current, patch));
+  store.setProperty(MOB_PROP_KEYS.SETTINGS, JSON.stringify(normalized));
+  return normalized;
 }
 
 function getMobileSapoToken_() {
@@ -747,7 +1097,8 @@ function callOpenAICompatibleServer_(baseUrl, modelName, apiKey, userPrompt, sys
   if (!modelName) throw new Error('Chưa cấu hình tên Model');
   if (!baseUrl) throw new Error('Chưa cấu hình Base URL');
 
-  const cleanBase = String(baseUrl).replace(/\/+$/, '');
+  const cleanBase = cleanMobBaseUrl_(baseUrl);
+  if (!cleanBase) throw new Error('Chưa cấu hình Base URL');
   const endpoint = cleanBase + '/chat/completions';
 
   const messages = [];
@@ -1256,16 +1607,26 @@ function runMobileDivinationServer_(params) {
       let usedModelName = '';
 
       if (triggerSource === 'chu') {
-        usedModelName = settings.customAiModel || 'Model Phụ';
-        aiResult = callOpenAICompatibleServer_(
-          settings.customAiBaseUrl,
-          settings.customAiModel,
-          settings.customAiApiKey,
-          userPrompt,
-          systemPrompt,
-          aiTemp,
-          aiTopP
-        );
+        if (settings.otherType === 'gemini') {
+          usedModelName = settings.customAiModel || settings.geminiModel || 'gemini-3.7-flash';
+          const payloadOther = {
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ parts: [{ text: userPrompt }] }]
+          };
+          const jsonOther = callGeminiRawServer_(usedModelName, settings.geminiApiKey, payloadOther);
+          aiResult = (jsonOther && jsonOther.candidates && jsonOther.candidates[0] && jsonOther.candidates[0].content && jsonOther.candidates[0].content.parts && jsonOther.candidates[0].content.parts[0] && jsonOther.candidates[0].content.parts[0].text || '').trim();
+        } else {
+          usedModelName = settings.customAiModel || 'Model Phụ';
+          aiResult = callOpenAICompatibleServer_(
+            settings.customAiBaseUrl,
+            settings.customAiModel,
+            settings.customAiApiKey,
+            userPrompt,
+            systemPrompt,
+            aiTemp,
+            aiTopP
+          );
+        }
       } else {
         usedModelName = settings.geminiModel || 'gemini-3.5-flash-lite';
         if (settings.geminiBaseUrl && String(settings.geminiBaseUrl).trim()) {
@@ -2044,7 +2405,7 @@ function getMobileWebHtml_(initialStateJson) {
 '      width: 34px; height: 34px; border-radius: 9px; border: none;',
 '      background: var(--bg-elevated); color: var(--text-primary); font-size: 18px; cursor: pointer;',
 '    }',
-'    .modal-body { padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }',
+'    .modal-body { flex: 1 1 auto; min-height: 0; -webkit-overflow-scrolling: touch; padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }',
 '    .modal-foot { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border-subtle); display: flex; gap: 10px; }',
 '    .btn-primary-full {',
 '      flex: 1; height: 46px; border-radius: 11px; border: none; background: var(--emerald);',
@@ -2056,8 +2417,40 @@ function getMobileWebHtml_(initialStateJson) {
 '    }',
 '    .field-group label { display: block; font-size: 12.5px; font-weight: 600; color: var(--text-secondary); margin-bottom: 5px; }',
 '    .hint-sm { font-size: 11.5px; color: var(--text-muted); margin-top: 4px; line-height: 1.4; }',
-'    .settings-box { background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }',
-'    .settings-box-title { font-size: 13px; font-weight: 700; color: #38bdf8; }',
+'    .settings-box { flex-shrink: 0; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }',
+'    .settings-box-title { font-size: 13px; font-weight: 700; color: #2dd4bf; display: flex; align-items: center; gap: 6px; }',
+'    .mob-collapse-card { flex-shrink: 0; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 12px; overflow: hidden; }',
+'    .mob-collapse-head { width: 100%; min-height: 48px; padding: 11px 12px; border: none; background: transparent; color: var(--text-primary); display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; text-align: left; }',
+'    .mob-collapse-left { display: flex; flex-direction: column; gap: 4px; min-width: 0; }',
+'    .mob-collapse-title { font-size: 13.5px; font-weight: 700; color: var(--text-primary); }',
+'    .mob-badges { display: flex; flex-wrap: wrap; gap: 5px; }',
+'    .mob-badge { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: var(--bg-elevated); border: 1px solid var(--border-subtle); color: var(--text-secondary); }',
+'    .mob-badge.ok { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.4); color: #6ee7b7; }',
+'    .mob-badge.warn { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.35); color: #fcd34d; }',
+'    .mob-collapse-pill { font-size: 11.5px; font-weight: 600; color: var(--text-secondary); background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: 7px; padding: 5px 9px; flex-shrink: 0; }',
+'    .mob-collapse-body { padding: 12px; border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 10px; }',
+'    .mob-collapse-body[hidden] { display: none; }',
+'    .mob-divider { border: none; border-top: 1px solid var(--border-subtle); margin: 4px 0; }',
+'    .mob-subhead { font-size: 12.5px; font-weight: 700; color: #2dd4bf; display: flex; align-items: center; justify-content: space-between; }',
+'    .mob-input-eye { position: relative; display: flex; align-items: center; }',
+'    .mob-input-eye .form-input { padding-right: 46px; }',
+'    .mob-eye-btn { position: absolute; right: 4px; width: 38px; height: 36px; border: none; border-radius: 8px; background: transparent; color: var(--text-secondary); display: flex; align-items: center; justify-content: center; cursor: pointer; }',
+'    .mob-add-row { display: flex; gap: 6px; align-items: center; }',
+'    .mob-add-row .form-input { flex: 1; min-width: 0; }',
+'    .mob-btn-add { min-height: 44px; padding: 0 13px; border-radius: 10px; border: 1px solid rgba(16, 185, 129, 0.45); background: rgba(16, 185, 129, 0.16); color: #6ee7b7; font-size: 13px; font-weight: 700; cursor: pointer; flex-shrink: 0; }',
+'    .mob-chip-list { display: flex; flex-wrap: wrap; gap: 6px; }',
+'    .mob-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 7px; background: var(--bg-card); border: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-secondary); }',
+'    .mob-chip.custom { border-color: rgba(16, 185, 129, 0.45); color: var(--text-primary); }',
+'    .mob-chip-del { width: 22px; height: 22px; border: none; border-radius: 5px; background: transparent; color: #f87171; font-size: 14px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }',
+'    .mob-ext-list { display: flex; flex-direction: column; gap: 6px; }',
+'    .mob-ext-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 9px; background: var(--bg-card); border: 1px solid var(--border-subtle); }',
+'    .mob-ext-name { font-size: 13px; font-weight: 600; color: var(--text-primary); word-break: break-word; }',
+'    .mob-ext-sub { font-size: 11px; color: var(--text-muted); }',
+'    .mob-link-btn { align-self: flex-start; border: none; background: transparent; color: #38bdf8; font-size: 12px; padding: 4px 0; cursor: pointer; }',
+'    .mob-link-btn[hidden] { display: none; }',
+'    .form-select { min-height: 44px; color-scheme: dark; }',
+'    .form-select optgroup { background: #1e293b; color: #2dd4bf; font-weight: 700; }',
+'    .form-select option { background: #0f172a; color: #f8fafc; }',
 '    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }',
 '    .preset-pills { display: flex; flex-wrap: wrap; gap: 6px; }',
 '    .preset-pill {',
@@ -2214,134 +2607,106 @@ function getMobileWebHtml_(initialStateJson) {
 '        <button type="button" class="modal-close" id="btnCloseSettings">×</button>',
 '      </div>',
 '      <div class="modal-body">',
-'        <div class="settings-box">',
-'          <div class="settings-box-title">🔗 Kết nối BDSD &amp; Lập Quẻ</div>',
-'          <div class="field-group">',
-'            <label>Link Web App project BDSD (/exec)</label>',
-'            <input type="url" class="form-input" id="setBdsdUrl" placeholder="https://script.google.com/macros/s/.../exec">',
-'            <div class="hint-sm">Dán link Web App của BDSD vào đây và bấm Lưu để 2 bên tự kết nối &amp; lấy Token Sapo ngay.</div>',
-'          </div>',
-'          <div class="field-group">',
-'            <label>Link Web Mobile hiện tại (ex-ngucanhquedich /exec)</label>',
-'            <input type="url" class="form-input" id="setSelfUrl" placeholder="https://script.google.com/macros/s/.../exec" style="font-size:13px;">',
-'            <div class="hint-sm">Dùng để đồng bộ 2 chiều với BDSD và dự phòng kết nối API.</div>',
-'          </div>',
-'          <div class="field-group">',
-'            <label>URL Trang Lập Quẻ Lục Hào</label>',
-'            <input type="url" class="form-input" id="setLuchaoUrl" placeholder="https://dshc-luc-hao.vercel.app/">',
+'        <!-- KHỐI 1: KHO MODEL & API KEY (THU GỌN THÔNG MINH) -->',
+'        <div class="mob-collapse-card">',
+'          <button type="button" class="mob-collapse-head" id="mobVaultToggle" aria-expanded="false">',
+'            <div class="mob-collapse-left">',
+'              <span class="mob-collapse-title">Kho Model &amp; API Key</span>',
+'              <div class="mob-badges">',
+'                <span class="mob-badge" id="mobBadgeGem">Gemini: Chưa có Key</span>',
+'                <span class="mob-badge" id="mobBadgeVilao">Vilao: 0 model</span>',
+'              </div>',
+'            </div>',
+'            <span class="mob-collapse-pill" id="mobVaultPill">Quản lý ▾</span>',
+'          </button>',
+'          <div class="mob-collapse-body" id="mobVaultBody" hidden>',
+'            <div class="mob-subhead"><span>Google Gemini</span></div>',
+'            <div class="field-group">',
+'              <label for="setGeminiApiKey">Gemini API Key</label>',
+'              <div class="mob-input-eye">',
+'                <input type="password" class="form-input" id="setGeminiApiKey" placeholder="AIzaSy...">',
+'                <button type="button" class="mob-eye-btn" data-mob-eye="setGeminiApiKey" aria-label="Hiện hoặc ẩn Gemini API Key"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button>',
+'              </div>',
+'            </div>',
+'            <div class="field-group">',
+'              <label for="mobAddGemInput">Thêm mã model Gemini</label>',
+'              <div class="mob-add-row">',
+'                <input type="text" class="form-input" id="mobAddGemInput" placeholder="VD: gemini-2.5-pro...">',
+'                <button type="button" class="mob-btn-add" id="btnMobAddGem">+ Thêm</button>',
+'              </div>',
+'            </div>',
+'            <div class="mob-chip-list" id="mobGemChips"></div>',
+'            <button type="button" class="mob-link-btn" id="btnMobRestoreGem" hidden>Khôi phục model mặc định đã ẩn</button>',
+'',
+'            <hr class="mob-divider">',
+'',
+'            <div class="mob-subhead"><span>Vilao.AI (Model Ngoài)</span></div>',
+'            <div class="field-group">',
+'              <label for="setVilaoBaseUrl">Base URL Vilao</label>',
+'              <input type="url" class="form-input" id="setVilaoBaseUrl" placeholder="https://api.vilao.ai/v1">',
+'            </div>',
+'            <div class="field-group">',
+'              <label for="setVilaoApiKey">Vilao API Key</label>',
+'              <div class="mob-input-eye">',
+'                <input type="password" class="form-input" id="setVilaoApiKey" placeholder="sk-...">',
+'                <button type="button" class="mob-eye-btn" data-mob-eye="setVilaoApiKey" aria-label="Hiện hoặc ẩn Vilao API Key"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button>',
+'              </div>',
+'            </div>',
+'            <div class="field-group">',
+'              <label for="mobAddVilaoInput">Thêm mã model Vilao</label>',
+'              <div class="mob-add-row">',
+'                <input type="text" class="form-input" id="mobAddVilaoInput" placeholder="VD: claude-sonnet-4-5, gpt-5...">',
+'                <button type="button" class="mob-btn-add" id="btnMobAddVilao">+ Thêm</button>',
+'              </div>',
+'            </div>',
+'            <div class="mob-ext-list" id="mobExtList"></div>',
 '          </div>',
 '        </div>',
 '',
+'        <!-- KHỐI 2: CHỌN MODEL SỬ DỤNG -->',
 '        <div class="settings-box">',
-'          <div class="settings-box-title">🤖 Gemini AI (Nút Gemini)</div>',
+'          <div class="settings-box-title">Chọn Model sử dụng</div>',
 '          <div class="field-group">',
-'            <label>Gemini API Key</label>',
-'            <input type="password" class="form-input" id="setGeminiApiKey" placeholder="AIzaSy...">',
+'            <label for="setGeminiModelSelect">Nút Gemini (Luận quẻ chính)</label>',
+'            <select class="form-select" id="setGeminiModelSelect"></select>',
 '          </div>',
 '          <div class="field-group">',
-'            <label>Model Gemini</label>',
-'            <select class="form-select" id="setGeminiModelSelect">',
-'              <option value="gemini-3.7-flash">Gemini 3.7 Flash</option>',
-'              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite</option>',
-'              <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite</option>',
-'              <option value="gemini-3.6-flash">Gemini 3.6 Flash</option>',
-'              <option value="gemini-3.5-flash">Gemini 3.5 Flash</option>',
-'              <option value="gemini-3-flash">Gemini 3 Flash</option>',
-'              <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash Lite</option>',
-'              <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>',
-'              <option value="__custom__">✏️ Tự nhập mã model khác...</option>',
-'            </select>',
-'            <input type="text" class="form-input" id="setGeminiModelCustom" placeholder="Nhập mã model..." style="margin-top:6px;display:none;">',
+'            <label for="setSlotOtherSelect">Nút "Khác" (Luận quẻ phụ)</label>',
+'            <select class="form-select" id="setSlotOtherSelect"></select>',
 '          </div>',
 '          <div class="field-group">',
-'            <label>Base URL tùy chỉnh (Để trống = Gemini API gốc)</label>',
-'            <input type="url" class="form-input" id="setGeminiBaseUrl" placeholder="Để trống nếu dùng key Google Gemini gốc">',
+'            <label for="setSlotRewriteSelect">AI Viết Lại (Bước 2 — viet-lai.md)</label>',
+'            <select class="form-select" id="setSlotRewriteSelect"></select>',
 '          </div>',
-'          <div class="row-2">',
-'            <div class="field-group">',
-'              <label>Temperature (Cả 2 nút)</label>',
-'              <input type="number" step="0.05" min="0" max="2" class="form-input" id="setAiTemp" placeholder="0.3">',
-'            </div>',
-'            <div class="field-group">',
-'              <label>Top P (Cả 2 nút)</label>',
-'              <input type="number" step="0.05" min="0" max="1" class="form-input" id="setAiTopP" placeholder="0.85">',
-'            </div>',
+'          <div class="field-group">',
+'            <label for="setSlotProfileSelect">AI Tổng hợp Hồ sơ (Nút Hồ sơ)</label>',
+'            <select class="form-select" id="setSlotProfileSelect"></select>',
 '          </div>',
 '        </div>',
 '',
-'        <div class="settings-box">',
-'          <div class="settings-box-title">🧩 Model Phụ (Nút Khác — OpenAI-Compatible)</div>',
-'          <div class="preset-pills">',
-'            <button type="button" class="preset-pill" data-preset="zai">Z.AI GLM-4.7-Flash</button>',
-'            <button type="button" class="preset-pill" data-preset="openrouter">OpenRouter GLM-5.2</button>',
-'          </div>',
-'          <div class="field-group">',
-'            <label>Base URL</label>',
-'            <input type="url" class="form-input" id="setCustomBaseUrl" placeholder="https://api.z.ai/api/paas/v4">',
-'          </div>',
-'          <div class="field-group">',
-'            <label>API Key</label>',
-'            <input type="password" class="form-input" id="setCustomApiKey" placeholder="API Key nhà cung cấp">',
-'          </div>',
-'          <div class="field-group">',
-'            <label>Tên Model</label>',
-'            <input type="text" class="form-input" id="setCustomModel" placeholder="glm-4.7-flash">',
-'          </div>',
-'        </div>',
-'',
-'        <div class="settings-box">',
-'          <div class="settings-box-title">✍️ AI Viết Lại (Bước 2 — viet-lai.md)</div>',
-'          <div class="field-group">',
-'            <label>Nhà cung cấp</label>',
-'            <select class="form-select" id="setRwType">',
-'              <option value="gemini">Google Gemini (Dùng API Gemini)</option>',
-'              <option value="openai_compatible">Model Ngoài (OpenAI-Compatible)</option>',
-'            </select>',
-'          </div>',
-'          <div class="field-group" id="rwBaseUrlGroup" style="display:none;">',
-'            <label>Base URL Viết Lại</label>',
-'            <input type="url" class="form-input" id="setRwBaseUrl" placeholder="https://openrouter.ai/api/v1">',
-'          </div>',
-'          <div class="field-group">',
-'            <label>API Key Viết Lại (Để trống = dùng chung Gemini Key nếu chọn Gemini)</label>',
-'            <input type="password" class="form-input" id="setRwApiKey" placeholder="Để trống nếu dùng chung key trên">',
-'          </div>',
-'          <div class="field-group">',
-'            <label>Tên Model Viết Lại</label>',
-'            <input type="text" class="form-input" id="setRwModel" placeholder="gemini-3.5-flash-lite">',
-'          </div>',
-'          <div class="row-2">',
+'        <!-- KHỐI 3: KẾT NỐI HỆ THỐNG (THU GỌN Ở CUỐI) -->',
+'        <div class="mob-collapse-card">',
+'          <button type="button" class="mob-collapse-head" id="mobConnToggle" aria-expanded="false">',
+'            <div class="mob-collapse-left">',
+'              <span class="mob-collapse-title">Kết nối hệ thống (BDSD &amp; Lập Quẻ)</span>',
+'            </div>',
+'            <span class="mob-collapse-pill" id="mobConnPill">Mở ▾</span>',
+'          </button>',
+'          <div class="mob-collapse-body" id="mobConnBody" hidden>',
 '            <div class="field-group">',
-'              <label>Temperature</label>',
-'              <input type="number" step="0.05" min="0" max="2" class="form-input" id="setRwTemp" placeholder="0.6">',
+'              <label for="setBdsdUrl">Link Web App project BDSD (/exec)</label>',
+'              <input type="url" class="form-input" id="setBdsdUrl" placeholder="https://script.google.com/macros/s/.../exec">',
+'              <div class="hint-sm">Dán link Web App của BDSD vào đây và bấm Lưu để 2 bên tự kết nối &amp; lấy Token Sapo ngay.</div>',
 '            </div>',
 '            <div class="field-group">',
-'              <label>Top P</label>',
-'              <input type="number" step="0.05" min="0" max="1" class="form-input" id="setRwTopP" placeholder="0.8">',
+'              <label for="setSelfUrl">Link Web Mobile hiện tại (ex-ngucanhquedich /exec)</label>',
+'              <input type="url" class="form-input" id="setSelfUrl" placeholder="https://script.google.com/macros/s/.../exec" style="font-size:13px;">',
+'              <div class="hint-sm">Dùng để đồng bộ 2 chiều với BDSD và dự phòng kết nối API.</div>',
 '            </div>',
-'          </div>',
-'        </div>',
-'',
-'        <div class="settings-box">',
-'          <div class="settings-box-title">📋 AI Tổng hợp Hồ sơ (Nút 📋 Hồ sơ)</div>',
-'          <div class="field-group">',
-'            <label>Nhà cung cấp</label>',
-'            <select class="form-select" id="setProfType">',
-'              <option value="gemini">Google Gemini (Dùng API Gemini)</option>',
-'              <option value="openai_compatible">Model Ngoài (OpenAI-Compatible)</option>',
-'            </select>',
-'          </div>',
-'          <div class="field-group" id="profBaseUrlGroup" style="display:none;">',
-'            <label>Base URL Hồ sơ</label>',
-'            <input type="url" class="form-input" id="setProfBaseUrl" placeholder="https://openrouter.ai/api/v1">',
-'          </div>',
-'          <div class="field-group">',
-'            <label>API Key Hồ sơ (Để trống = dùng chung Gemini Key nếu chọn Gemini)</label>',
-'            <input type="password" class="form-input" id="setProfApiKey" placeholder="Để trống nếu dùng chung key trên">',
-'          </div>',
-'          <div class="field-group">',
-'            <label>Tên Model Hồ sơ</label>',
-'            <input type="text" class="form-input" id="setProfModel" placeholder="gemini-3.5-flash-lite">',
+'            <div class="field-group">',
+'              <label for="setLuchaoUrl">URL Trang Lập Quẻ Lục Hào</label>',
+'              <input type="url" class="form-input" id="setLuchaoUrl" placeholder="https://dshc-luc-hao.vercel.app/">',
+'            </div>',
 '          </div>',
 '        </div>',
 '      </div>',
@@ -3561,46 +3926,192 @@ function getMobileWebHtml_(initialStateJson) {
 '      $("questionInput").focus();',
 '    };',
 '',
-'    // Settings Modal',
+'    // Settings Modal (Kho Model chung & 4 Slot chon nhanh)',
+'    var MOB_BUILTIN_MODELS = [',
+'      { value: "gemini-3.7-flash", label: "Gemini 3.7 Flash — Mới nhất" },',
+'      { value: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite — 500 lượt/ngày" },',
+'      { value: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash Lite — 500 lượt/ngày" },',
+'      { value: "gemini-3.6-flash", label: "Gemini 3.6 Flash — 20 lượt/ngày" },',
+'      { value: "gemini-3.5-flash", label: "Gemini 3.5 Flash — 20 lượt/ngày" },',
+'      { value: "gemini-3-flash", label: "Gemini 3 Flash — 20 lượt/ngày" },',
+'      { value: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash Lite — 20 lượt/ngày" },',
+'      { value: "gemini-2.5-flash", label: "Gemini 2.5 Flash — 20 lượt/ngày" }',
+'    ];',
+'    var mobAiState = {',
+'      geminiApiKey: "", customGeminiModels: [], hiddenBuiltinModels: [],',
+'      vilaoBaseUrl: "https://api.vilao.ai/v1", vilaoApiKey: "", externalModels: [],',
+'      geminiModel: "gemini-3.7-flash", slotOtherModel: "gem:gemini-3.7-flash",',
+'      slotRewriteModel: "gem:gemini-3.5-flash-lite", slotProfileModel: "gem:gemini-3.5-flash-lite"',
+'    };',
+'',
+'    function getMobVisibleGemini() {',
+'      var vis = [];',
+'      MOB_BUILTIN_MODELS.forEach(function(m) {',
+'        if (mobAiState.hiddenBuiltinModels.indexOf(m.value) === -1) vis.push(m);',
+'      });',
+'      (mobAiState.customGeminiModels || []).forEach(function(m) { vis.push(m); });',
+'      return vis;',
+'    }',
+'',
+'    function setMobCollapse(btnId, bodyId, pillId, expanded, openText, closedText) {',
+'      var btn = $(btnId); var body = $(bodyId); var pill = $(pillId);',
+'      if (!btn || !body) return;',
+'      btn.setAttribute("aria-expanded", expanded ? "true" : "false");',
+'      body.hidden = !expanded;',
+'      if (pill) pill.textContent = expanded ? openText : closedText;',
+'    }',
+'',
+'    function updateMobVaultBadges() {',
+'      var gBadge = $("mobBadgeGem");',
+'      var vBadge = $("mobBadgeVilao");',
+'      var hasGem = !!($("setGeminiApiKey").value || "").trim();',
+'      var hasVilao = !!($("setVilaoApiKey").value || "").trim();',
+'      var extCnt = (mobAiState.externalModels || []).length;',
+'      if (gBadge) {',
+'        gBadge.textContent = hasGem ? "Gemini: Đã có Key" : "Gemini: Chưa có Key";',
+'        gBadge.className = "mob-badge " + (hasGem ? "ok" : "warn");',
+'      }',
+'      if (vBadge) {',
+'        vBadge.textContent = "Vilao: " + extCnt + " model" + (hasVilao ? "" : " (chưa Key)");',
+'        vBadge.className = "mob-badge " + (extCnt > 0 && hasVilao ? "ok" : "");',
+'      }',
+'    }',
+'',
+'    function renderMobGeminiChips() {',
+'      var box = $("mobGemChips"); var restoreBtn = $("btnMobRestoreGem");',
+'      if (!box) return;',
+'      box.innerHTML = "";',
+'      var vis = getMobVisibleGemini();',
+'      vis.forEach(function(m) {',
+'        var isCust = !MOB_BUILTIN_MODELS.some(function(b) { return b.value === m.value; });',
+'        var chip = document.createElement("span");',
+'        chip.className = "mob-chip" + (isCust ? " custom" : "");',
+'        var lbl = document.createElement("span"); lbl.textContent = m.value;',
+'        var del = document.createElement("button"); del.type = "button"; del.className = "mob-chip-del"; del.textContent = "×";',
+'        del.setAttribute("aria-label", "Xóa " + m.value);',
+'        del.onclick = function() {',
+'          if (getMobVisibleGemini().length <= 1) { showToast("Cần giữ ít nhất 1 model Gemini!", "warning"); return; }',
+'          if (isCust) {',
+'            mobAiState.customGeminiModels = mobAiState.customGeminiModels.filter(function(x) { return x.value !== m.value; });',
+'          } else if (mobAiState.hiddenBuiltinModels.indexOf(m.value) === -1) {',
+'            mobAiState.hiddenBuiltinModels.push(m.value);',
+'          }',
+'          var rem = getMobVisibleGemini(); var fb = rem[0].value;',
+'          if (mobAiState.geminiModel === m.value) mobAiState.geminiModel = fb;',
+'          if (mobAiState.slotOtherModel === "gem:" + m.value) mobAiState.slotOtherModel = "gem:" + fb;',
+'          if (mobAiState.slotRewriteModel === "gem:" + m.value) mobAiState.slotRewriteModel = "gem:" + fb;',
+'          if (mobAiState.slotProfileModel === "gem:" + m.value) mobAiState.slotProfileModel = "gem:" + fb;',
+'          renderMobVaultAndSelects();',
+'        };',
+'        chip.appendChild(lbl); chip.appendChild(del); box.appendChild(chip);',
+'      });',
+'      if (restoreBtn) restoreBtn.hidden = mobAiState.hiddenBuiltinModels.length === 0;',
+'    }',
+'',
+'    function renderMobExtList() {',
+'      var box = $("mobExtList"); if (!box) return;',
+'      box.innerHTML = "";',
+'      if (!mobAiState.externalModels || mobAiState.externalModels.length === 0) {',
+'        var p = document.createElement("div"); p.className = "hint-sm"; p.textContent = "Chưa có model Vilao nào.";',
+'        box.appendChild(p); return;',
+'      }',
+'      mobAiState.externalModels.forEach(function(m) {',
+'        var row = document.createElement("div"); row.className = "mob-ext-row";',
+'        var info = document.createElement("div");',
+'        var nm = document.createElement("div"); nm.className = "mob-ext-name"; nm.textContent = m.model;',
+'        var sb = document.createElement("div"); sb.className = "mob-ext-sub"; sb.textContent = m.baseUrl ? m.baseUrl.replace(/^https?:\\/\\//, "") : "Vilao.AI";',
+'        info.appendChild(nm); info.appendChild(sb);',
+'        var del = document.createElement("button"); del.type = "button"; del.className = "mob-chip-del"; del.textContent = "×";',
+'        del.setAttribute("aria-label", "Xóa " + m.model);',
+'        del.onclick = function() {',
+'          mobAiState.externalModels = mobAiState.externalModels.filter(function(x) { return x.id !== m.id; });',
+'          var fb = mobAiState.externalModels.length > 0 ? mobAiState.externalModels[0].id : ("gem:" + (mobAiState.geminiModel || "gemini-3.5-flash-lite"));',
+'          if (mobAiState.slotOtherModel === m.id) mobAiState.slotOtherModel = fb;',
+'          if (mobAiState.slotRewriteModel === m.id) mobAiState.slotRewriteModel = "gem:gemini-3.5-flash-lite";',
+'          if (mobAiState.slotProfileModel === m.id) mobAiState.slotProfileModel = "gem:gemini-3.5-flash-lite";',
+'          renderMobVaultAndSelects();',
+'        };',
+'        row.appendChild(info); row.appendChild(del); box.appendChild(row);',
+'      });',
+'    }',
+'',
+'    function fillMobUnifiedSelect(el, selectedVal, fallbackVal) {',
+'      if (!el) return selectedVal;',
+'      el.innerHTML = "";',
+'      if (mobAiState.externalModels && mobAiState.externalModels.length > 0) {',
+'        var grpExt = document.createElement("optgroup"); grpExt.label = "Vilao.AI & Model Ngoài";',
+'        mobAiState.externalModels.forEach(function(m) {',
+'          var o = document.createElement("option"); o.value = m.id;',
+'          o.textContent = m.model + (m.baseUrl ? (" (" + m.baseUrl.replace(/^https?:\\/\\//, "").split("/")[0] + ")") : " (Vilao)");',
+'          grpExt.appendChild(o);',
+'        });',
+'        el.appendChild(grpExt);',
+'      }',
+'      var visGem = getMobVisibleGemini();',
+'      if (visGem.length > 0) {',
+'        var grpGem = document.createElement("optgroup"); grpGem.label = "Google Gemini";',
+'        visGem.forEach(function(m) {',
+'          var o = document.createElement("option"); o.value = "gem:" + m.value; o.textContent = m.label || m.value;',
+'          grpGem.appendChild(o);',
+'        });',
+'        el.appendChild(grpGem);',
+'      }',
+'      var vals = Array.prototype.map.call(el.options, function(o) { return o.value; });',
+'      if (vals.indexOf(selectedVal) !== -1) el.value = selectedVal;',
+'      else if (vals.indexOf(fallbackVal) !== -1) el.value = fallbackVal;',
+'      else if (vals.length > 0) el.value = vals[0];',
+'      return el.value;',
+'    }',
+'',
+'    function renderMobVaultAndSelects() {',
+'      updateMobVaultBadges();',
+'      renderMobGeminiChips();',
+'      renderMobExtList();',
+'      var gSel = $("setGeminiModelSelect");',
+'      if (gSel) {',
+'        gSel.innerHTML = "";',
+'        var vis = getMobVisibleGemini();',
+'        vis.forEach(function(m) {',
+'          var o = document.createElement("option"); o.value = m.value; o.textContent = m.label || m.value; gSel.appendChild(o);',
+'        });',
+'        var hasG = vis.some(function(m) { return m.value === mobAiState.geminiModel; });',
+'        gSel.value = hasG ? mobAiState.geminiModel : (vis[0] ? vis[0].value : "gemini-3.7-flash");',
+'        mobAiState.geminiModel = gSel.value;',
+'      }',
+'      var fbGem = "gem:" + (mobAiState.geminiModel || "gemini-3.5-flash-lite");',
+'      mobAiState.slotOtherModel = fillMobUnifiedSelect($("setSlotOtherSelect"), mobAiState.slotOtherModel, fbGem);',
+'      mobAiState.slotRewriteModel = fillMobUnifiedSelect($("setSlotRewriteSelect"), mobAiState.slotRewriteModel, "gem:gemini-3.5-flash-lite");',
+'      mobAiState.slotProfileModel = fillMobUnifiedSelect($("setSlotProfileSelect"), mobAiState.slotProfileModel, "gem:gemini-3.5-flash-lite");',
+'    }',
+'',
 '    function openSettingsModal() {',
 '      var s = state.settings || {};',
 '      $("setBdsdUrl").value = s.bdsdUrl || "https://script.google.com/macros/s/AKfycbz5DPNOoYN3w3X5ppE_DKF4zf3O3Pw7YDg10rfS18qtoQ7wIE7jtJewJ9X3rRfZ5B83/exec";',
 '      $("setSelfUrl").value = s.selfUrl || state.webAppUrl || "https://script.google.com/macros/s/AKfycbzDk2MwmRuYkdKxWndwRFa0caD7apL6k6gLW71pfQbtGQipFz6yiar3xFXhDuZq_PIAvQ/exec";',
 '      $("setLuchaoUrl").value = s.luchaoUrl || "https://dshc-luc-hao.vercel.app/";',
+'',
 '      $("setGeminiApiKey").value = s.geminiApiKey || "";',
-'      $("setGeminiBaseUrl").value = s.geminiBaseUrl || "";',
-'      $("setAiTemp").value = s.aiTemperature !== undefined ? s.aiTemperature : "";',
-'      $("setAiTopP").value = s.aiTopP !== undefined ? s.aiTopP : "";',
+'      $("setVilaoBaseUrl").value = s.vilaoBaseUrl || "https://api.vilao.ai/v1";',
+'      $("setVilaoApiKey").value = s.vilaoApiKey || "";',
 '',
-'      var gm = s.geminiModel || "gemini-3.5-flash-lite";',
-'      var sel = $("setGeminiModelSelect");',
-'      var hasOpt = Array.prototype.some.call(sel.options, function(o) { return o.value === gm; });',
-'      if (hasOpt) {',
-'        sel.value = gm;',
-'        $("setGeminiModelCustom").style.display = "none";',
-'      } else {',
-'        sel.value = "__custom__";',
-'        $("setGeminiModelCustom").style.display = "block";',
-'        $("setGeminiModelCustom").value = gm;',
-'      }',
+'      mobAiState = {',
+'        geminiApiKey: s.geminiApiKey || "",',
+'        customGeminiModels: Array.isArray(s.customGeminiModels) ? s.customGeminiModels.slice() : [],',
+'        hiddenBuiltinModels: Array.isArray(s.hiddenBuiltinModels) ? s.hiddenBuiltinModels.slice() : [],',
+'        vilaoBaseUrl: s.vilaoBaseUrl || "https://api.vilao.ai/v1",',
+'        vilaoApiKey: s.vilaoApiKey || "",',
+'        externalModels: Array.isArray(s.externalModels) ? s.externalModels.slice() : [],',
+'        geminiModel: s.geminiModel || "gemini-3.7-flash",',
+'        slotOtherModel: s.slotOtherModel || ("gem:" + (s.geminiModel || "gemini-3.7-flash")),',
+'        slotRewriteModel: s.slotRewriteModel || "gem:gemini-3.5-flash-lite",',
+'        slotProfileModel: s.slotProfileModel || "gem:gemini-3.5-flash-lite"',
+'      };',
 '',
-'      $("setCustomBaseUrl").value = s.customAiBaseUrl || "https://api.z.ai/api/paas/v4";',
-'      $("setCustomApiKey").value = s.customAiApiKey || "";',
-'      $("setCustomModel").value = s.customAiModel || "glm-4.7-flash";',
+'      renderMobVaultAndSelects();',
 '',
-'      $("setRwType").value = s.rewriteType || "gemini";',
-'      $("rwBaseUrlGroup").style.display = ($("setRwType").value === "openai_compatible") ? "block" : "none";',
-'      $("setRwBaseUrl").value = s.rewriteBaseUrl || "";',
-'      $("setRwApiKey").value = s.rewriteApiKey || "";',
-'      $("setRwModel").value = s.rewriteModel || "gemini-3.5-flash-lite";',
-'      $("setRwTemp").value = s.rewriteTemperature !== undefined ? s.rewriteTemperature : "";',
-'      $("setRwTopP").value = s.rewriteTopP !== undefined ? s.rewriteTopP : "";',
-'',
-'      $("setProfType").value = s.profileType || "gemini";',
-'      $("profBaseUrlGroup").style.display = ($("setProfType").value === "openai_compatible") ? "block" : "none";',
-'      $("setProfBaseUrl").value = s.profileBaseUrl || "";',
-'      $("setProfApiKey").value = s.profileApiKey || "";',
-'      $("setProfModel").value = s.profileModel || "gemini-3.5-flash-lite";',
+'      var hasAny = !!(mobAiState.geminiApiKey || mobAiState.vilaoApiKey || (mobAiState.externalModels || []).some(function(m) { return m && m.apiKey; }));',
+'      setMobCollapse("mobVaultToggle", "mobVaultBody", "mobVaultPill", !hasAny, "Thu gọn ▴", "Quản lý ▾");',
+'      setMobCollapse("mobConnToggle", "mobConnBody", "mobConnPill", !($("setBdsdUrl").value || "").trim(), "Thu gọn ▴", "Mở ▾");',
 '',
 '      $("settingsModal").classList.add("open");',
 '    }',
@@ -3610,52 +4121,77 @@ function getMobileWebHtml_(initialStateJson) {
 '    $("btnCloseSettings").onclick = function() { $("settingsModal").classList.remove("open"); };',
 '    $("btnCancelSettings").onclick = function() { $("settingsModal").classList.remove("open"); };',
 '',
-'    $("setGeminiModelSelect").onchange = function() {',
-'      $("setGeminiModelCustom").style.display = ($("setGeminiModelSelect").value === "__custom__") ? "block" : "none";',
+'    $("mobVaultToggle").onclick = function() {',
+'      var exp = $("mobVaultToggle").getAttribute("aria-expanded") === "true";',
+'      setMobCollapse("mobVaultToggle", "mobVaultBody", "mobVaultPill", !exp, "Thu gọn ▴", "Quản lý ▾");',
 '    };',
-'    $("setRwType").onchange = function() {',
-'      $("rwBaseUrlGroup").style.display = ($("setRwType").value === "openai_compatible") ? "block" : "none";',
+'    $("mobConnToggle").onclick = function() {',
+'      var exp = $("mobConnToggle").getAttribute("aria-expanded") === "true";',
+'      setMobCollapse("mobConnToggle", "mobConnBody", "mobConnPill", !exp, "Thu gọn ▴", "Mở ▾");',
 '    };',
-'    $("setProfType").onchange = function() {',
-'      $("profBaseUrlGroup").style.display = ($("setProfType").value === "openai_compatible") ? "block" : "none";',
-'    };',
-'    document.querySelectorAll(".preset-pill").forEach(function(pill) {',
-'      pill.onclick = function() {',
-'        if (pill.dataset.preset === "zai") {',
-'          $("setCustomBaseUrl").value = "https://api.z.ai/api/paas/v4";',
-'          $("setCustomModel").value = "glm-4.7-flash";',
-'        } else if (pill.dataset.preset === "openrouter") {',
-'          $("setCustomBaseUrl").value = "https://openrouter.ai/api/v1";',
-'          $("setCustomModel").value = "z-ai/glm-5.2:free";',
-'        }',
+'    document.querySelectorAll("[data-mob-eye]").forEach(function(btn) {',
+'      btn.onclick = function() {',
+'        var inp = $(btn.getAttribute("data-mob-eye"));',
+'        if (!inp) return;',
+'        inp.type = (inp.type === "password") ? "text" : "password";',
 '      };',
 '    });',
+'    $("setGeminiApiKey").oninput = updateMobVaultBadges;',
+'    $("setVilaoApiKey").oninput = updateMobVaultBadges;',
+'    $("setGeminiModelSelect").onchange = function() { mobAiState.geminiModel = $("setGeminiModelSelect").value; };',
+'    $("setSlotOtherSelect").onchange = function() { mobAiState.slotOtherModel = $("setSlotOtherSelect").value; };',
+'    $("setSlotRewriteSelect").onchange = function() { mobAiState.slotRewriteModel = $("setSlotRewriteSelect").value; };',
+'    $("setSlotProfileSelect").onchange = function() { mobAiState.slotProfileModel = $("setSlotProfileSelect").value; };',
+'',
+'    $("btnMobAddGem").onclick = function() {',
+'      var code = ($("mobAddGemInput").value || "").trim();',
+'      if (!code) { showToast("Vui lòng nhập mã model Gemini!", "warning"); return; }',
+'      var isB = MOB_BUILTIN_MODELS.some(function(m) { return m.value === code; });',
+'      if (isB) {',
+'        mobAiState.hiddenBuiltinModels = mobAiState.hiddenBuiltinModels.filter(function(v) { return v !== code; });',
+'      } else if (!mobAiState.customGeminiModels.some(function(m) { return m.value === code; })) {',
+'        mobAiState.customGeminiModels.push({ value: code, label: code });',
+'      }',
+'      $("mobAddGemInput").value = "";',
+'      renderMobVaultAndSelects();',
+'      showToast("Đã thêm " + code + " (nhớ bấm Lưu!)", "success");',
+'    };',
+'    $("mobAddGemInput").onkeydown = function(e) {',
+'      if (e && e.key === "Enter") { e.preventDefault(); $("btnMobAddGem").click(); }',
+'    };',
+'    $("btnMobRestoreGem").onclick = function() {',
+'      mobAiState.hiddenBuiltinModels = [];',
+'      renderMobVaultAndSelects();',
+'    };',
+'    $("btnMobAddVilao").onclick = function() {',
+'      var code = ($("mobAddVilaoInput").value || "").trim();',
+'      if (!code) { showToast("Vui lòng nhập mã model Vilao!", "warning"); return; }',
+'      if (!mobAiState.externalModels.some(function(m) { return !m.baseUrl && m.model === code; })) {',
+'        mobAiState.externalModels.push({ id: "ext_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5), model: code, label: code });',
+'      }',
+'      $("mobAddVilaoInput").value = "";',
+'      renderMobVaultAndSelects();',
+'      showToast("Đã thêm " + code + " (nhớ bấm Lưu!)", "success");',
+'    };',
+'    $("mobAddVilaoInput").onkeydown = function(e) {',
+'      if (e && e.key === "Enter") { e.preventDefault(); $("btnMobAddVilao").click(); }',
+'    };',
 '',
 '    $("btnSaveSettings").onclick = function() {',
-'      var gSel = $("setGeminiModelSelect").value;',
-'      var gModel = (gSel === "__custom__") ? ($("setGeminiModelCustom").value || "").trim() : gSel;',
 '      var payload = {',
 '        bdsdUrl: ($("setBdsdUrl").value || "").trim(),',
 '        selfUrl: ($("setSelfUrl").value || "").trim(),',
 '        luchaoUrl: ($("setLuchaoUrl").value || "https://dshc-luc-hao.vercel.app/").trim(),',
 '        geminiApiKey: ($("setGeminiApiKey").value || "").trim(),',
-'        geminiModel: gModel || "gemini-3.5-flash-lite",',
-'        geminiBaseUrl: ($("setGeminiBaseUrl").value || "").trim(),',
-'        aiTemperature: ($("setAiTemp").value || "").trim(),',
-'        aiTopP: ($("setAiTopP").value || "").trim(),',
-'        customAiBaseUrl: ($("setCustomBaseUrl").value || "").trim(),',
-'        customAiApiKey: ($("setCustomApiKey").value || "").trim(),',
-'        customAiModel: ($("setCustomModel").value || "").trim(),',
-'        rewriteType: $("setRwType").value || "gemini",',
-'        rewriteBaseUrl: ($("setRwBaseUrl").value || "").trim(),',
-'        rewriteApiKey: ($("setRwApiKey").value || "").trim(),',
-'        rewriteModel: ($("setRwModel").value || "gemini-3.5-flash-lite").trim(),',
-'        rewriteTemperature: ($("setRwTemp").value || "").trim(),',
-'        rewriteTopP: ($("setRwTopP").value || "").trim(),',
-'        profileType: $("setProfType").value || "gemini",',
-'        profileBaseUrl: ($("setProfBaseUrl").value || "").trim(),',
-'        profileApiKey: ($("setProfApiKey").value || "").trim(),',
-'        profileModel: ($("setProfModel").value || "gemini-3.5-flash-lite").trim()',
+'        customGeminiModels: mobAiState.customGeminiModels,',
+'        hiddenBuiltinModels: mobAiState.hiddenBuiltinModels,',
+'        vilaoBaseUrl: ($("setVilaoBaseUrl").value || "https://api.vilao.ai/v1").trim(),',
+'        vilaoApiKey: ($("setVilaoApiKey").value || "").trim(),',
+'        externalModels: mobAiState.externalModels,',
+'        geminiModel: $("setGeminiModelSelect").value || "gemini-3.7-flash",',
+'        slotOtherModel: $("setSlotOtherSelect").value || "",',
+'        slotRewriteModel: $("setSlotRewriteSelect").value || "",',
+'        slotProfileModel: $("setSlotProfileSelect").value || ""',
 '      };',
 '      $("btnSaveSettings").textContent = "⏳ Đang lưu...";',
 '      $("btnSaveSettings").disabled = true;',
@@ -3666,7 +4202,7 @@ function getMobileWebHtml_(initialStateJson) {
 '          if (res.webAppUrl) state.webAppUrl = res.webAppUrl;',
 '        }',
 '        $("settingsModal").classList.remove("open");',
-'        showToast("💾 Đã lưu cài đặt & đồng bộ BDSD!", "success");',
+'        showToast("💾 Đã lưu cài đặt (PC sẽ tự đồng bộ theo)!", "success");',
 '        refreshState(!!payload.bdsdUrl);',
 '      }).catch(function(err) {',
 '        showToast("❌ Lỗi lưu cài đặt: " + (err && err.message ? err.message : err), "error");',

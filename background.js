@@ -345,21 +345,189 @@ const _runningCtxTasks = new Set();
 const bgAiService = {
   _cachedKinhDichMd: null,
   _cachedVietLaiMd: null,
+  _lastRemoteSyncCheckAt: 0,
   FALLBACK_MODELS: [
     "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.5-flash", 
     "gemini-3-flash", "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash", 
     "gemini-2.0-flash-lite", "gemini-1.5-flash"
   ],
 
+  _hasAnyAiKey(obj) {
+    if (!obj) return false;
+    return !!(
+      String(obj.geminiApiKey || '').trim() ||
+      String(obj.vilaoApiKey || '').trim() ||
+      String(obj.customAiApiKey || '').trim() ||
+      String(obj.rewriteGeminiApiKey || '').trim() ||
+      String(obj.profileGeminiApiKey || '').trim() ||
+      String(obj.glmApiKey || '').trim()
+    );
+  },
+
+  async _pullRemoteAiSettingsIfNewer(data) {
+    const syncUrl = String(data.syncSheetUrl || '').trim();
+    if (!syncUrl) return data;
+    const now = Date.now();
+    if (now - this._lastRemoteSyncCheckAt < 45000) return data;
+    this._lastRemoteSyncCheckAt = now;
+
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(`${syncUrl}?action=get_ai_settings`, { redirect: 'follow', signal: controller.signal });
+      clearTimeout(timeoutId);
+      if (!res.ok) return data;
+      const json = await res.json();
+      const remote = json && json.success ? json.aiSettings : null;
+      if (!remote || typeof remote !== 'object') return data;
+
+      const remoteTs = Number(remote.aiSettingsUpdatedAt || 0);
+      const localTs = Number(data.aiSettingsUpdatedAt || 0);
+      if (remoteTs <= localTs) return data;
+
+      // Anti-Wipe: không bao giờ lấy bản trống Key đè lên bản đang có Key
+      if (this._hasAnyAiKey(data) && !this._hasAnyAiKey(remote)) return data;
+
+      const sharedKeys = [
+        'geminiApiKey', 'customGeminiModels', 'hiddenBuiltinModels',
+        'vilaoBaseUrl', 'vilaoApiKey', 'externalModels',
+        'geminiModel', 'slotOtherModel', 'slotRewriteModel', 'slotProfileModel',
+        'otherType', 'customAiBaseUrl', 'customAiApiKey', 'customAiModel',
+        'rewriteType', 'rewriteBaseUrl', 'rewriteApiKey', 'rewriteModel', 'rewriteGeminiModel', 'rewriteGeminiApiKey',
+        'profileType', 'profileBaseUrl', 'profileApiKey', 'profileModel', 'profileGeminiModel', 'profileGeminiApiKey',
+        'aiTemperature', 'aiTopP', 'rewriteTemperature', 'rewriteTopP',
+        'aiPoolMigrated', 'aiSettingsUpdatedAt'
+      ];
+      const patch = {};
+      sharedKeys.forEach(k => {
+        if (remote[k] !== undefined) {
+          patch[k] = remote[k];
+          data[k] = remote[k];
+        }
+      });
+      chrome.storage.sync.set(patch).catch(() => {});
+    } catch (e) {
+      // Mạng chậm hoặc lỗi tạm thời -> bỏ qua để không chặn luồng luận quẻ
+    }
+    return data;
+  },
+
+  _resolveSlotConfig(data, slotKey, fallbackType) {
+    const slotVal = String(data[slotKey] || '').trim();
+    const gemKey = String(data.geminiApiKey || '').trim();
+    const vilaoBase = String(data.vilaoBaseUrl || 'https://api.vilao.ai/v1').trim() || 'https://api.vilao.ai/v1';
+    const vilaoKey = String(data.vilaoApiKey || '').trim();
+    const extModels = Array.isArray(data.externalModels) ? data.externalModels : [];
+
+    if (slotVal) {
+      if (slotVal.startsWith('gem:')) {
+        return {
+          type: 'gemini',
+          model: slotVal.slice(4).trim() || 'gemini-3.5-flash-lite',
+          apiKey: gemKey,
+          baseUrl: ''
+        };
+      }
+      const extItem = extModels.find(m => m && m.id === slotVal);
+      if (extItem) {
+        return {
+          type: 'openai_compatible',
+          model: String(extItem.model || '').trim(),
+          baseUrl: String(extItem.baseUrl || vilaoBase).trim(),
+          apiKey: String(extItem.apiKey || vilaoKey).trim()
+        };
+      }
+    }
+
+    // Fallback về dữ liệu phẳng cũ (backward compatible 100%)
+    if (fallbackType === 'other') {
+      let customBase = String(data.customAiBaseUrl || '').trim();
+      let customKey = String(data.customAiApiKey || '').trim();
+      let customMod = String(data.customAiModel || '').trim();
+      if (!customBase && data.glmApiKey) {
+        customBase = 'https://api.z.ai/api/paas/v4';
+        customKey = String(data.glmApiKey || '').trim();
+        customMod = data.glmModel || 'glm-4.7-flash';
+      }
+      return {
+        type: data.otherType === 'gemini' ? 'gemini' : 'openai_compatible',
+        model: customMod,
+        baseUrl: customBase,
+        apiKey: customKey
+      };
+    }
+
+    const isRewrite = fallbackType === 'rewrite';
+    const legacyList = isRewrite ? (data.customRewriteGeminiModels || []) : (data.customProfileGeminiModels || []);
+    const legacyVal = String((isRewrite ? data.rewriteGeminiModel : data.profileGeminiModel) || '').trim() || 'gemini-3.5-flash-lite';
+    const legacyItem = legacyList.find(m => m && m.value === legacyVal);
+    if (legacyItem && (legacyItem.type === 'openai_compatible' || legacyItem.baseUrl)) {
+      return {
+        type: 'openai_compatible',
+        model: legacyItem.model || legacyItem.value,
+        baseUrl: String(legacyItem.baseUrl || '').trim(),
+        apiKey: String(legacyItem.apiKey || '').trim()
+      };
+    }
+
+    const flatType = isRewrite ? data.rewriteType : data.profileType;
+    const flatBase = String((isRewrite ? data.rewriteBaseUrl : data.profileBaseUrl) || '').trim();
+    if (flatType === 'openai_compatible' && flatBase) {
+      return {
+        type: 'openai_compatible',
+        model: String((isRewrite ? data.rewriteModel : data.profileModel) || '').trim(),
+        baseUrl: flatBase,
+        apiKey: String((isRewrite ? data.rewriteApiKey : data.profileApiKey) || '').trim()
+      };
+    }
+
+    const legacyGemKey = String((isRewrite ? data.rewriteGeminiApiKey : data.profileGeminiApiKey) || '').trim();
+    return {
+      type: 'gemini',
+      model: legacyVal,
+      apiKey: legacyGemKey || gemKey,
+      baseUrl: ''
+    };
+  },
+
+  _buildGeminiPayload(systemPrompt, userPrompt, temp = null, topP = null) {
+    const payload = {
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [{ parts: [{ text: userPrompt }] }]
+    };
+    const genConfig = {};
+    if (temp !== null && typeof temp === 'number' && !isNaN(temp)) genConfig.temperature = temp;
+    if (topP !== null && typeof topP === 'number' && !isNaN(topP)) genConfig.topP = topP;
+    if (Object.keys(genConfig).length > 0) payload.generationConfig = genConfig;
+    return payload;
+  },
+
   async getSettings() {
-    const data = await chrome.storage.sync.get({
+    let data = await chrome.storage.sync.get({
       geminiApiKey: '',
       geminiModel: 'gemini-3.7-flash',
+      customGeminiModels: [],
+      hiddenBuiltinModels: [],
+      vilaoBaseUrl: 'https://api.vilao.ai/v1',
+      vilaoApiKey: '',
+      externalModels: [],
+      slotOtherModel: '',
+      slotRewriteModel: '',
+      slotProfileModel: '',
+      otherType: 'openai_compatible',
+      rewriteType: '',
+      rewriteBaseUrl: '',
+      rewriteApiKey: '',
+      rewriteModel: '',
       rewriteGeminiApiKey: '',
       rewriteGeminiModel: 'gemini-3.5-flash-lite',
       rewriteTemperature: '',
       rewriteTopP: '',
       customRewriteGeminiModels: [],
+      profileType: '',
+      profileBaseUrl: '',
+      profileApiKey: '',
+      profileModel: '',
       profileGeminiApiKey: '',
       profileGeminiModel: 'gemini-3.5-flash-lite',
       customProfileGeminiModels: [],
@@ -372,77 +540,41 @@ const bgAiService = {
       glmModel: 'glm-4.7-flash',
       queProvider: 'gemini',
       aiTemperature: '',
-      aiTopP: ''
+      aiTopP: '',
+      aiPoolMigrated: false,
+      aiSettingsUpdatedAt: 0
     });
 
-    // Fallback thông minh: nếu chưa có customAiBaseUrl mà có glmApiKey cũ -> tự động dùng Z.AI
-    let customBase = (data.customAiBaseUrl || '').trim();
-    let customKey = (data.customAiApiKey || '').trim();
-    let customMod = (data.customAiModel || '').trim();
-    if (!customBase && data.glmApiKey) {
-      customBase = 'https://api.z.ai/api/paas/v4';
-      customKey = (data.glmApiKey || '').trim();
-      customMod = data.glmModel || 'glm-4.7-flash';
-    }
+    data = await this._pullRemoteAiSettingsIfNewer(data);
 
-    const customRwModels = data.customRewriteGeminiModels || [];
-    const rwModelVal = (data.rewriteGeminiModel || '').trim() || 'gemini-3.5-flash-lite';
-    const customRwItem = customRwModels.find(m => m && m.value === rwModelVal);
+    const otherCfg = this._resolveSlotConfig(data, 'slotOtherModel', 'other');
+    const rwCfg = this._resolveSlotConfig(data, 'slotRewriteModel', 'rewrite');
+    const profCfg = this._resolveSlotConfig(data, 'slotProfileModel', 'profile');
 
-    let rwType = 'gemini';
-    let rwModel = rwModelVal;
-    let rwKey = (data.rewriteGeminiApiKey || '').trim() || (data.geminiApiKey || '').trim();
-    let rwBaseUrl = '';
-
-    if (customRwItem && (customRwItem.type === 'openai_compatible' || customRwItem.baseUrl)) {
-      rwType = 'openai_compatible';
-      rwModel = customRwItem.model || customRwItem.value;
-      rwKey = (customRwItem.apiKey || '').trim();
-      rwBaseUrl = (customRwItem.baseUrl || '').trim();
-    }
-
-    const customProfModels = data.customProfileGeminiModels || [];
-    const profModelVal = (data.profileGeminiModel || '').trim() || 'gemini-3.5-flash-lite';
-    const customProfItem = customProfModels.find(m => m && m.value === profModelVal);
-
-    let profType = 'gemini';
-    let profModel = profModelVal;
-    let profKey = (data.profileGeminiApiKey || '').trim() || (data.geminiApiKey || '').trim();
-    let profBaseUrl = '';
-
-    if (customProfItem && (customProfItem.type === 'openai_compatible' || customProfItem.baseUrl)) {
-      profType = 'openai_compatible';
-      profModel = customProfItem.model || customProfItem.value;
-      profKey = (customProfItem.apiKey || '').trim();
-      profBaseUrl = (customProfItem.baseUrl || '').trim();
-    }
-
-    const rwTemp = (data.rewriteTemperature !== '' && data.rewriteTemperature !== undefined && data.rewriteTemperature !== null && !isNaN(parseFloat(data.rewriteTemperature))) ? parseFloat(data.rewriteTemperature) : null;
-    const rwTopP = (data.rewriteTopP !== '' && data.rewriteTopP !== undefined && data.rewriteTopP !== null && !isNaN(parseFloat(data.rewriteTopP))) ? parseFloat(data.rewriteTopP) : null;
-    const aiTemp = (data.aiTemperature !== '' && data.aiTemperature !== undefined && data.aiTemperature !== null && !isNaN(parseFloat(data.aiTemperature))) ? parseFloat(data.aiTemperature) : null;
-    const aiTopP = (data.aiTopP !== '' && data.aiTopP !== undefined && data.aiTopP !== null && !isNaN(parseFloat(data.aiTopP))) ? parseFloat(data.aiTopP) : null;
+    const parseOptNum = (v) => (v !== '' && v !== undefined && v !== null && !isNaN(parseFloat(v))) ? parseFloat(v) : null;
 
     return {
       apiKey: (data.geminiApiKey || '').trim(),
       model: data.geminiModel || 'gemini-3.7-flash',
-      rewriteType: rwType,
-      rewriteBaseUrl: rwBaseUrl,
-      rewriteApiKey: rwKey,
-      rewriteModel: rwModel,
-      rewriteTemperature: rwTemp,
-      rewriteTopP: rwTopP,
-      profileType: profType,
-      profileBaseUrl: profBaseUrl,
-      profileApiKey: profKey,
-      profileModel: profModel,
+      otherType: otherCfg.type,
+      rewriteType: rwCfg.type,
+      rewriteBaseUrl: rwCfg.baseUrl,
+      rewriteApiKey: rwCfg.apiKey,
+      rewriteModel: rwCfg.model,
+      rewriteTemperature: parseOptNum(data.rewriteTemperature),
+      rewriteTopP: parseOptNum(data.rewriteTopP),
+      profileType: profCfg.type,
+      profileBaseUrl: profCfg.baseUrl,
+      profileApiKey: profCfg.apiKey,
+      profileModel: profCfg.model,
       syncSheetUrl: (data.syncSheetUrl || '').trim(),
       luchaoUrl: data.luchaoUrl || 'https://dshc-luc-hao.vercel.app/',
-      customAiBaseUrl: customBase,
-      customAiApiKey: customKey,
-      customAiModel: customMod,
+      customAiBaseUrl: otherCfg.baseUrl,
+      customAiApiKey: otherCfg.apiKey,
+      customAiModel: otherCfg.model,
       queProvider: data.queProvider || 'gemini',
-      aiTemperature: aiTemp,
-      aiTopP: aiTopP
+      aiTemperature: parseOptNum(data.aiTemperature),
+      aiTopP: parseOptNum(data.aiTopP)
     };
   },
 
@@ -614,13 +746,15 @@ const bgAiService = {
     return { json, modelName };
   },
 
-  // === GỌI API OPENAI-COMPATIBLE (GLM, OpenRouter, DeepSeek, v.v.) ===
+  // === GỌI API OPENAI-COMPATIBLE (Vilao, Z.AI, OpenRouter, DeepSeek, v.v.) ===
   async callOpenAICompatible(baseUrl, modelName, apiKey, promptText, timeoutMs = 120000, systemPrompt = '', temperature = null, topP = null, withMeta = false) {
     if (!apiKey) throw new Error("Chưa cấu hình API Key cho provider này");
     if (!modelName) throw new Error("Chưa cấu hình tên Model");
 
-    // Chuẩn hóa base URL: bỏ trailing slash
-    const cleanBase = baseUrl.replace(/\/+$/, '');
+    // Chuẩn hóa base URL: bỏ trailing slash & tránh lặp /chat/completions
+    let cleanBase = String(baseUrl || '').trim().replace(/\/+$/, '');
+    cleanBase = cleanBase.replace(/\/chat\/completions$/i, '').replace(/\/+$/, '');
+    if (!cleanBase) throw new Error("Chưa cấu hình Base URL cho provider này");
     const endpoint = `${cleanBase}/chat/completions`;
 
     const controller = new AbortController();
@@ -759,37 +893,33 @@ const bgAiService = {
       let usedModelName = "";
 
       if (triggerSource === 'chu') {
-        // === MODEL PHỤ (NÚT "KHÁC" — TÙY CHỈNH OPENAI-COMPATIBLE: Z.AI, OPENROUTER, DEEPSEEK...) ===
-        usedModelName = settings.customAiModel || "Model Phụ";
-        sendStatus(`Đang luận quẻ với ${usedModelName}...`);
-        aiResult = await this.callOpenAICompatible(
-          settings.customAiBaseUrl,
-          settings.customAiModel,
-          settings.customAiApiKey,
-          userPrompt,
-          180000,
-          systemPrompt,
-          settings.aiTemperature,
-          settings.aiTopP
-        );
+        if (settings.otherType === 'gemini') {
+          usedModelName = settings.customAiModel || settings.model;
+          sendStatus(`Đang luận quẻ với Gemini (${usedModelName})...`);
+          const payload = this._buildGeminiPayload(systemPrompt, userPrompt, settings.aiTemperature, settings.aiTopP);
+          const { json, modelName } = await this.executeWithFallback(settings.apiKey, usedModelName, payload, 180000, (msg) => sendStatus(msg));
+          usedModelName = modelName;
+          aiResult = (json.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
+        } else {
+          // === MODEL PHỤ (NÚT "KHÁC" — OPENAI-COMPATIBLE: VILAO, Z.AI, OPENROUTER...) ===
+          usedModelName = settings.customAiModel || "Model Phụ";
+          sendStatus(`Đang luận quẻ với ${usedModelName}...`);
+          aiResult = await this.callOpenAICompatible(
+            settings.customAiBaseUrl,
+            settings.customAiModel,
+            settings.customAiApiKey,
+            userPrompt,
+            180000,
+            systemPrompt,
+            settings.aiTemperature,
+            settings.aiTopP
+          );
+        }
       } else {
         // === GEMINI (MẶC ĐỊNH CHO NÚT GEMINI) ===
         usedModelName = settings.model;
         sendStatus(`Đang gọi AI (${usedModelName})...`);
-        const payload = {
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ parts: [{ text: userPrompt }] }]
-        };
-        const genConfig = {};
-        if (settings.aiTemperature !== null && typeof settings.aiTemperature === 'number' && !isNaN(settings.aiTemperature)) {
-          genConfig.temperature = settings.aiTemperature;
-        }
-        if (settings.aiTopP !== null && typeof settings.aiTopP === 'number' && !isNaN(settings.aiTopP)) {
-          genConfig.topP = settings.aiTopP;
-        }
-        if (Object.keys(genConfig).length > 0) {
-          payload.generationConfig = genConfig;
-        }
+        const payload = this._buildGeminiPayload(systemPrompt, userPrompt, settings.aiTemperature, settings.aiTopP);
         const { json, modelName } = await this.executeWithFallback(settings.apiKey, usedModelName, payload, 180000, (msg) => sendStatus(msg));
         usedModelName = modelName;
         aiResult = (json.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
