@@ -220,7 +220,10 @@ function processSource_(entries, store, sourceKey) {
                 isFallback: true
               };
             } else {
-              entry.orderStatus = { isAutoScan: true, success: false };
+              const failReason = (fallbackResult && fallbackResult.reason)
+                || (orderResult && (orderResult.reason || orderResult.error))
+                || "";
+              entry.orderStatus = { isAutoScan: true, success: false, reason: failReason };
             }
           }
         }
@@ -356,8 +359,9 @@ function isSafeToFallback_(orderResult) {
   }
 
   // Lỗi Step 2 HTTP 4xx (dữ liệu hội thoại/page khách cũ bị lỗi) -> Có thể thử khách khác
+  // Tuyệt đối chặn fallback nếu lỗi Payment Transaction Invalid (Sapo đã tạo đơn nhưng báo 422)
   if (reason.includes("Step 2 HTTP 4")) {
-    if (reason.includes("401") || reason.includes("403")) return false;
+    if (reason.includes("401") || reason.includes("403") || reason.includes("Payment Transaction Invalid")) return false;
     return true;
   }
 
@@ -441,7 +445,8 @@ function processFallbackOrderForEntry_(entry, originalResult) {
   Logger.log("🔄 Bắt đầu tạo đơn dự phòng cho GD: " + entry.amount + " | ND: " + entry.name);
 
   if (!isSafeToFallback_(originalResult)) {
-    return { success: false, reason: "Không an toàn để tạo đơn dự phòng" };
+    const origReason = (originalResult && (originalResult.reason || originalResult.error)) || "Không an toàn để tạo đơn dự phòng";
+    return { success: false, reason: origReason };
   }
 
   const token = getSapoToken_();
@@ -489,10 +494,16 @@ function processFallbackOrderForEntry_(entry, originalResult) {
           isFallback: true
         };
       } else {
-        Logger.log("⚠️ [Dự phòng] Thử khách '" + cand.customerName + "' thất bại: " + (orderResult ? orderResult.error : "Lỗi API"));
+        const failErr = (orderResult && (orderResult.error || orderResult.reason)) || "Lỗi API";
+        Logger.log("⚠️ [Dự phòng] Thử khách '" + cand.customerName + "' thất bại: " + failErr);
+        if (!isSafeToFallback_({ error: failErr })) {
+          Logger.log("🛑 [Dự phòng] Gặp lỗi hệ thống Sapo (" + failErr + ") -> Dừng ngay để tránh tạo đơn trùng!");
+          return { success: false, reason: failErr };
+        }
       }
     } catch (errAttempt) {
       Logger.log("⚠️ [Dự phòng] Ngoại lệ khi thử khách '" + cand.customerName + "': " + errAttempt.message);
+      return { success: false, reason: errAttempt.message || "Lỗi mạng/timeout" };
     }
   }
 
@@ -1502,6 +1513,17 @@ function saveSapoToken_(token) {
 // ============================================
 // 8. THÔNG BÁO ZALO BOT & TIỆN ÍCH
 // ============================================
+function formatOrderErrorShort_(reason) {
+  const r = String(reason || "").trim();
+  if (!r) return "";
+  if (r.indexOf("Payment Transaction Invalid") !== -1) return " (Sapo lỗi 422 — KT lại đơn trên Sapo)";
+  if (r.indexOf("Thiếu Token") !== -1 || r.indexOf("401") !== -1 || r.indexOf("403") !== -1) return " (Thiếu/hết Token Sapo)";
+  if (r.indexOf("Không tìm thấy khách") !== -1 || r.indexOf("Không có khách dự phòng") !== -1) return " (Chưa có khách khớp/dự phòng)";
+  const httpMatch = r.match(/Step\s*[12]\s*HTTP\s*(\d+)/i);
+  if (httpMatch && httpMatch[1]) return " (Lỗi Sapo HTTP " + httpMatch[1] + ")";
+  return " (" + (r.length > 60 ? (r.substring(0, 57) + "...") : r) + ")";
+}
+
 function sendFundNotification_(newEntries) {
   if (!CONFIG.zaloChatId || newEntries.length === 0) return;
 
@@ -1515,7 +1537,7 @@ function sendFundNotification_(newEntries) {
         const fallbackSuffix = e.orderStatus.isFallback ? " (Đơn dự phòng)" : "";
         textBlock += "\n✅ " + e.orderStatus.customerName + fallbackSuffix;
       } else {
-        textBlock += "\n❌ Chưa tạo";
+        textBlock += "\n❌ Chưa tạo" + formatOrderErrorShort_(e.orderStatus.reason);
       }
     }
 
