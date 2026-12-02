@@ -505,20 +505,33 @@ input:focus-visible,
   gap: 6px;
   margin-top: 8px;
 }
+.ext-add-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ext-add-key-wrap {
+  flex: 1;
+  min-width: 0;
+}
+.ext-model-item {
+  border-radius: 7px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
 .ext-model-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 10px;
-  border-radius: 7px;
-  background: var(--bg-input);
-  border: 1px solid var(--border-subtle);
+  padding: 7px 10px;
 }
 .ext-model-meta {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  flex: 1;
 }
 .ext-model-name {
   font-size: 12px;
@@ -531,6 +544,75 @@ input:focus-visible,
 .ext-model-sub {
   font-size: 11px;
   color: var(--text-muted);
+}
+.ext-model-sub.has-key {
+  color: #5eead4;
+}
+.ext-model-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.ext-key-btn {
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+.ext-key-btn:hover {
+  border-color: var(--accent-bright);
+  color: var(--text-primary);
+}
+.ext-key-btn.has-key {
+  border-color: rgba(20, 184, 166, 0.45);
+  background: var(--accent-soft);
+  color: #5eead4;
+}
+.ext-key-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border-subtle);
+  background: rgba(15, 23, 42, 0.55);
+}
+.ext-key-editor[hidden] {
+  display: none;
+}
+.ext-key-editor-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.btn-mini-save,
+.btn-mini-clear,
+.btn-mini-cancel {
+  padding: 4px 9px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid var(--border-subtle);
+}
+.btn-mini-save {
+  background: var(--accent-soft);
+  border-color: rgba(20, 184, 166, 0.45);
+  color: #5eead4;
+}
+.btn-mini-clear {
+  background: var(--warning-bg);
+  border-color: rgba(251, 191, 36, 0.35);
+  color: var(--warning);
+}
+.btn-mini-cancel {
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
 }
 .ext-empty {
   font-size: 11.5px;

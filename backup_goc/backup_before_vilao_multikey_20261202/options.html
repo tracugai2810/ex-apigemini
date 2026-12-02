@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <title>Sapo Extension — Cài đặt</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <div class="container">
+    <header class="page-header">
+      <div class="header-title-row">
+        <svg class="icon-md accent-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+          <circle cx="12" cy="12" r="3"/>
+        </svg>
+        <h1>Cài đặt Extension</h1>
+      </div>
+      <p class="page-subtitle">Kho Model AI dùng chung, đồng bộ Mobile &amp; cửa sổ làm việc</p>
+    </header>
+
+    <nav class="tabs-nav" role="tablist">
+      <button type="button" class="tab-btn active" data-tab="tab-ai" role="tab" aria-selected="true">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2M15 20v2M9 2v2M9 20v2M2 15h2M2 9h2M20 15h2M20 9h2"/>
+        </svg>
+        <span>AI &amp; Model</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="tab-sync" role="tab" aria-selected="false">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+        </svg>
+        <span>Đồng bộ &amp; ĐH</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="tab-popup" role="tab" aria-selected="false">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/>
+        </svg>
+        <span>Cửa sổ Popup</span>
+      </button>
+    </nav>
+
+    <!-- TAB 1: AI & MODEL -->
+    <div class="tab-panel active" id="tab-ai">
+      <!-- THANH TRẠNG THÁI ĐỒNG BỘ 2 CHIỀU -->
+      <div class="sync-bar" id="syncBar">
+        <div class="sync-info">
+          <span class="sync-dot" id="syncDot" aria-hidden="true"></span>
+          <span class="sync-text" id="syncStatusText">Đồng bộ PC ↔ Mobile: Sẵn sàng</span>
+        </div>
+        <button type="button" class="btn-sync-now" id="btnSyncNow" title="Đồng bộ ngay với Mobile">
+          <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>
+          </svg>
+          <span>Đồng bộ</span>
+        </button>
+      </div>
+
+      <!-- KHỐI 1: KHO MODEL & API KEY (THU GỌN THÔNG MINH) -->
+      <section class="card vault-card" id="vaultCard">
+        <button type="button" class="vault-header" id="vaultToggleBtn" aria-expanded="false" aria-controls="vaultBody">
+          <div class="vault-title-group">
+            <div class="vault-heading">
+              <svg class="icon-sm accent-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>
+              </svg>
+              <span>Kho Model &amp; API Key</span>
+            </div>
+            <div class="vault-badges">
+              <span class="badge" id="badgeGeminiStatus">Gemini: Chưa có Key</span>
+              <span class="badge" id="badgeVilaoStatus">Vilao: 0 model</span>
+            </div>
+          </div>
+          <span class="vault-toggle-label">
+            <span id="vaultToggleText">Quản lý</span>
+            <svg class="icon-xs chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m6 9 6 6 6-6"/>
+            </svg>
+          </span>
+        </button>
+
+        <div class="vault-body" id="vaultBody" hidden>
+          <!-- PHẦN A: GOOGLE GEMINI -->
+          <div class="vault-section">
+            <div class="vault-section-head">
+              <h3>Google Gemini</h3>
+              <a class="hint-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Lấy Key miễn phí</a>
+            </div>
+
+            <label for="geminiApiKey">Gemini API Key</label>
+            <div class="input-with-eye">
+              <input type="password" id="geminiApiKey" placeholder="AIza...">
+              <button type="button" class="eye-btn" data-eye-target="geminiApiKey" aria-label="Hiện hoặc ẩn Gemini API Key" title="Hiện/ẩn Key">
+                <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>
+                </svg>
+              </button>
+            </div>
+
+            <label for="addGeminiModelInput">Thêm mã model Gemini</label>
+            <div class="add-row">
+              <input type="text" id="addGeminiModelInput" placeholder="VD: gemini-2.5-pro, gemini-2.5-flash...">
+              <button type="button" id="btnAddGeminiModel" class="btn-add-sm">+ Thêm</button>
+            </div>
+
+            <div class="chip-list" id="geminiChipsList"></div>
+            <button type="button" id="btnRestoreBuiltinGemini" class="link-btn" hidden>Khôi phục các model mặc định đã ẩn</button>
+          </div>
+
+          <hr class="vault-divider">
+
+          <!-- PHẦN B: VILAO.AI -->
+          <div class="vault-section">
+            <div class="vault-section-head">
+              <h3>Vilao.AI (Model Ngoài)</h3>
+              <span class="section-note">OpenAI-Compatible</span>
+            </div>
+
+            <label for="vilaoBaseUrl">Base URL Vilao</label>
+            <input type="url" id="vilaoBaseUrl" placeholder="https://api.vilao.ai/v1">
+
+            <label for="vilaoApiKey">Vilao API Key</label>
+            <div class="input-with-eye">
+              <input type="password" id="vilaoApiKey" placeholder="sk-...">
+              <button type="button" class="eye-btn" data-eye-target="vilaoApiKey" aria-label="Hiện hoặc ẩn Vilao API Key" title="Hiện/ẩn Key">
+                <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>
+                </svg>
+              </button>
+            </div>
+
+            <label for="addVilaoModelInput">Thêm mã model Vilao</label>
+            <div class="add-row">
+              <input type="text" id="addVilaoModelInput" placeholder="VD: claude-sonnet-4-5, gpt-5, deepseek...">
+              <button type="button" id="btnAddVilaoModel" class="btn-add-sm">+ Thêm</button>
+            </div>
+
+            <div class="ext-model-list" id="extModelsList"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- KHỐI 2: CHỌN MODEL SỬ DỤNG -->
+      <section class="card">
+        <div class="card-title-row">
+          <svg class="icon-sm accent-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>
+          </svg>
+          <h2>Chọn Model sử dụng</h2>
+        </div>
+
+        <div class="slot-group">
+          <label for="geminiModel">Nút Gemini &amp; Quét Seri (OCR)</label>
+          <select id="geminiModel" class="select-input"></select>
+          <p class="hint hint-sm">Chỉ dùng các model Google Gemini để đảm bảo đọc ảnh số seri tiền chính xác.</p>
+        </div>
+
+        <div class="slot-group">
+          <label for="slotOtherModel">Nút "Khác" (Luận quẻ phụ)</label>
+          <select id="slotOtherModel" class="select-input"></select>
+        </div>
+
+        <div class="slot-group">
+          <label for="slotRewriteModel">AI Viết Lại (Bước 2 — Văn phong người thật)</label>
+          <select id="slotRewriteModel" class="select-input"></select>
+          <p class="hint hint-sm">Áp dụng prompt từ viet-lai.md sau khi luận quẻ xong.</p>
+        </div>
+
+        <div class="slot-group">
+          <label for="slotProfileModel">AI Tổng hợp Hồ sơ (Nút Hồ sơ)</label>
+          <select id="slotProfileModel" class="select-input"></select>
+          <p class="hint hint-sm">Đọc lịch sử tin nhắn Sapo để tổng hợp hồ sơ ngữ cảnh khách hàng.</p>
+        </div>
+      </section>
+    </div>
+
+    <!-- TAB 2: ĐỒNG BỘ & ĐƠN HÀNG -->
+    <div class="tab-panel" id="tab-sync">
+      <section class="card">
+        <div class="card-title-row">
+          <svg class="icon-sm accent-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>
+          </svg>
+          <h2>Đồng bộ Ngữ cảnh &amp; Cài đặt Mobile</h2>
+        </div>
+        <label for="syncSheetUrl">URL Google Apps Script (ex-ngucanhquedich)</label>
+        <input type="url" id="syncSheetUrl" placeholder="https://script.google.com/macros/s/.../exec">
+        <p class="hint">Dùng để đồng bộ hồ sơ ngữ cảnh giữa các máy tính và đồng bộ cài đặt Model 2 chiều với Web Mobile. <a href="https://sheets.google.com" target="_blank" rel="noopener">Tạo Sheet</a></p>
+      </section>
+
+      <section class="card">
+        <div class="card-title-row">
+          <svg class="icon-sm accent-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 21h18M3 10h18M5 6l7-3 7 3M4 10v11M20 10v11M8 14v3M12 14v3M16 14v3"/>
+          </svg>
+          <h2>Tự động Tạo đơn Sapo &amp; Ngân hàng</h2>
+        </div>
+        <label for="gasBankingUrl">URL Web App Google Apps Script</label>
+        <input type="url" id="gasBankingUrl" placeholder="https://script.google.com/macros/s/.../exec">
+        <p class="hint">Tự động đồng bộ Token và xử lý tạo đơn ngân hàng 24/7 qua Google Sheet Sapo Auto Banking.</p>
+      </section>
+
+      <section class="card">
+        <div class="card-title-row">
+          <svg class="icon-sm accent-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>
+          </svg>
+          <h2>Web Lập Quẻ Lục Hào</h2>
+        </div>
+        <label for="luchaoUrl">URL Trang Web / API</label>
+        <input type="url" id="luchaoUrl" placeholder="https://dshc-luc-hao.vercel.app/">
+      </section>
+    </div>
+
+    <!-- TAB 3: CỬA SỔ POPUP -->
+    <div class="tab-panel" id="tab-popup">
+      <section class="card">
+        <h2>Gemini Popup</h2>
+        <label for="geminiUrl">URL</label>
+        <input type="url" id="geminiUrl" placeholder="https://gemini.google.com/...">
+        <div class="row">
+          <div class="field">
+            <label for="geminiWidth">Rộng (px)</label>
+            <input type="number" id="geminiWidth" min="400" max="2000">
+          </div>
+          <div class="field">
+            <label for="geminiHeight">Cao (px)</label>
+            <input type="number" id="geminiHeight" min="300" max="1500">
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Claude Popup</h2>
+        <label for="claudeUrl">URL</label>
+        <input type="url" id="claudeUrl" placeholder="https://claude.ai/...">
+        <div class="row">
+          <div class="field">
+            <label for="claudeWidth">Rộng (px)</label>
+            <input type="number" id="claudeWidth" min="400" max="2000">
+          </div>
+          <div class="field">
+            <label for="claudeHeight">Cao (px)</label>
+            <input type="number" id="claudeHeight" min="300" max="1500">
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Business Popup</h2>
+        <div class="row">
+          <div class="field">
+            <label for="businessWidth">Rộng (px)</label>
+            <input type="number" id="businessWidth" min="400" max="2000">
+          </div>
+          <div class="field">
+            <label for="businessHeight">Cao (px)</label>
+            <input type="number" id="businessHeight" min="300" max="1500">
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- STICKY FOOTER -->
+  <footer class="sticky-footer">
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+    <div class="actions">
+      <button type="button" id="btnSave" class="btn-save">Lưu cài đặt</button>
+      <button type="button" id="btnReset" class="btn-reset">Mặc định</button>
+    </div>
+  </footer>
+
+  <script src="options.js"></script>
+</body>
+</html>

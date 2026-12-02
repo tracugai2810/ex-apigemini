@@ -118,7 +118,7 @@
             <label for="vilaoBaseUrl">Base URL Vilao</label>
             <input type="url" id="vilaoBaseUrl" placeholder="https://api.vilao.ai/v1">
 
-            <label for="vilaoApiKey">Vilao API Key</label>
+            <label for="vilaoApiKey">Vilao API Key (mặc định / dùng chung)</label>
             <div class="input-with-eye">
               <input type="password" id="vilaoApiKey" placeholder="sk-...">
               <button type="button" class="eye-btn" data-eye-target="vilaoApiKey" aria-label="Hiện hoặc ẩn Vilao API Key" title="Hiện/ẩn Key">
@@ -127,11 +127,22 @@
                 </svg>
               </button>
             </div>
+            <p class="hint hint-sm">Các model không gắn Key riêng sẽ tự dùng Key này. Muốn dùng Key khác cho từng model, bấm nút <b>Gắn Key / Đổi Key</b> ngay trên dòng model bên dưới.</p>
 
-            <label for="addVilaoModelInput">Thêm mã model Vilao</label>
-            <div class="add-row">
-              <input type="text" id="addVilaoModelInput" placeholder="VD: claude-sonnet-4-5, gpt-5, deepseek...">
-              <button type="button" id="btnAddVilaoModel" class="btn-add-sm">+ Thêm</button>
+            <label for="addVilaoModelInput">Thêm model Vilao</label>
+            <div class="ext-add-stack">
+              <input type="text" id="addVilaoModelInput" placeholder="VD: luan, vietlai, hoso...">
+              <div class="add-row">
+                <div class="input-with-eye ext-add-key-wrap">
+                  <input type="password" id="addVilaoModelKeyInput" placeholder="API Key riêng (để trống = dùng Key chung ở trên)">
+                  <button type="button" class="eye-btn" data-eye-target="addVilaoModelKeyInput" aria-label="Hiện hoặc ẩn API Key riêng" title="Hiện/ẩn Key">
+                    <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>
+                    </svg>
+                  </button>
+                </div>
+                <button type="button" id="btnAddVilaoModel" class="btn-add-sm">+ Thêm</button>
+              </div>
             </div>
 
             <div class="ext-model-list" id="extModelsList"></div>

@@ -144,6 +144,14 @@ function isVilaoUrl(url) {
   return c.includes('vilao.ai') || c.includes('villao');
 }
 
+function maskApiKey(key) {
+  const k = String(key || '').trim();
+  if (!k) return '';
+  if (k.length > 12) return k.slice(0, 7) + '...' + k.slice(-4);
+  if (k.length > 6) return k.slice(0, 3) + '...' + k.slice(-2);
+  return '***';
+}
+
 function getHostLabel(url) {
   try {
     return new URL(url).hostname.replace(/^api\./, '');
@@ -226,21 +234,24 @@ function migrateLegacyAiSettings(raw) {
 
   // 2. Nạp externalModels đã có (nếu đã migrate) hoặc migrate từ cấu trúc cũ
   const seenExtKeys = new Set();
-  const pushExtModel = ({ id, model, label, baseUrl, apiKey }) => {
+  const pushExtModel = ({ id, model, label, baseUrl, apiKey, isFromExtList = false }) => {
     const cleanMod = String(model || '').trim();
     const cleanUrl = cleanBaseUrl(baseUrl);
     const cleanKey = String(apiKey || '').trim();
     if (!cleanMod) return null;
 
+    const isVilao = !cleanUrl || isVilaoUrl(cleanUrl);
     if (isVilaoUrl(cleanUrl)) {
       if (cleanUrl) state.vilaoBaseUrl = cleanUrl;
-      if (cleanKey && !state.vilaoApiKey) state.vilaoApiKey = cleanKey;
+      if (!isFromExtList && cleanKey && !state.vilaoApiKey) state.vilaoApiKey = cleanKey;
     }
 
-    const dedupeKey = (isVilaoUrl(cleanUrl) || !cleanUrl ? 'vilao' : cleanUrl) + '::' + cleanMod;
+    const dedupeKey = (isVilao ? 'vilao' : cleanUrl) + '::' + cleanMod;
     const existing = state.externalModels.find(x => x._dedupeKey === dedupeKey);
     if (existing) {
-      if (cleanKey && !isVilaoUrl(cleanUrl) && !existing.apiKey) existing.apiKey = cleanKey;
+      if (cleanKey && !existing.apiKey && (!isVilao || isFromExtList || cleanKey !== state.vilaoApiKey)) {
+        existing.apiKey = cleanKey;
+      }
       return existing.id;
     }
 
@@ -251,9 +262,11 @@ function migrateLegacyAiSettings(raw) {
       label: String(label || cleanMod).trim() || cleanMod,
       _dedupeKey: dedupeKey
     };
-    if (cleanUrl && !isVilaoUrl(cleanUrl)) {
+    if (!isVilao) {
       entry.baseUrl = cleanUrl;
       if (cleanKey) entry.apiKey = cleanKey;
+    } else if (cleanKey && (isFromExtList || (state.vilaoApiKey && cleanKey !== state.vilaoApiKey))) {
+      entry.apiKey = cleanKey;
     }
     state.externalModels.push(entry);
     seenExtKeys.add(dedupeKey);
@@ -268,7 +281,8 @@ function migrateLegacyAiSettings(raw) {
         model: m.model,
         label: m.label || m.model,
         baseUrl: m.baseUrl || state.vilaoBaseUrl,
-        apiKey: m.apiKey || state.vilaoApiKey
+        apiKey: String(m.apiKey || '').trim(),
+        isFromExtList: true
       });
     });
   } else {
@@ -531,10 +545,31 @@ function updateVaultBadges() {
   }
   if (vBadge) {
     const extCount = aiState.externalModels.length;
-    const hasVilaoKey = !!String(aiState.vilaoApiKey || '').trim();
+    const hasVilaoKey = !!String(aiState.vilaoApiKey || '').trim() || aiState.externalModels.some(m => m && String(m.apiKey || '').trim());
     vBadge.textContent = `Vilao: ${extCount} model` + (hasVilaoKey ? '' : ' (chưa Key)');
     vBadge.className = 'badge ' + (extCount > 0 && hasVilaoKey ? 'ok' : '');
   }
+}
+
+function createEyeSvg() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'icon-xs');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.8');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  p.setAttribute('d', 'M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z');
+  const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+  c.setAttribute('cx', '12');
+  c.setAttribute('cy', '12');
+  c.setAttribute('r', '3');
+  svg.appendChild(p);
+  svg.appendChild(c);
+  return svg;
 }
 
 function createDeleteSvg() {
@@ -602,6 +637,10 @@ function renderExternalModelsList() {
   }
 
   aiState.externalModels.forEach(m => {
+    const hasCustomKey = !!String(m.apiKey || '').trim();
+    const item = document.createElement('div');
+    item.className = 'ext-model-item';
+
     const row = document.createElement('div');
     row.className = 'ext-model-row';
 
@@ -613,11 +652,22 @@ function renderExternalModelsList() {
     name.textContent = m.model;
 
     const sub = document.createElement('span');
-    sub.className = 'ext-model-sub';
-    sub.textContent = m.baseUrl ? getHostLabel(m.baseUrl) : 'Vilao.AI';
+    sub.className = 'ext-model-sub' + (hasCustomKey ? ' has-key' : '');
+    sub.textContent = hasCustomKey
+      ? `Key riêng: ${maskApiKey(m.apiKey)}`
+      : `${m.baseUrl ? getHostLabel(m.baseUrl) : 'Vilao.AI'} • Dùng Key chung`;
 
     meta.appendChild(name);
     meta.appendChild(sub);
+
+    const actions = document.createElement('div');
+    actions.className = 'ext-model-actions';
+
+    const keyBtn = document.createElement('button');
+    keyBtn.type = 'button';
+    keyBtn.className = 'ext-key-btn' + (hasCustomKey ? ' has-key' : '');
+    keyBtn.textContent = hasCustomKey ? 'Đổi Key' : 'Gắn Key';
+    keyBtn.title = hasCustomKey ? 'Đổi hoặc xóa API Key riêng của model này' : 'Gắn API Key riêng cho model này';
 
     const del = document.createElement('button');
     del.type = 'button';
@@ -627,9 +677,105 @@ function renderExternalModelsList() {
     del.appendChild(createDeleteSvg());
     del.addEventListener('click', () => removeExternalModel(m.id));
 
+    actions.appendChild(keyBtn);
+    actions.appendChild(del);
+
     row.appendChild(meta);
-    row.appendChild(del);
-    container.appendChild(row);
+    row.appendChild(actions);
+
+    const editor = document.createElement('div');
+    editor.className = 'ext-key-editor';
+    editor.hidden = true;
+
+    const eyeWrap = document.createElement('div');
+    eyeWrap.className = 'input-with-eye';
+
+    const keyInp = document.createElement('input');
+    keyInp.type = 'password';
+    keyInp.placeholder = 'Dán API Key riêng (để trống = dùng Key chung)';
+    keyInp.value = m.apiKey || '';
+
+    const eyeBtn = document.createElement('button');
+    eyeBtn.type = 'button';
+    eyeBtn.className = 'eye-btn';
+    eyeBtn.title = 'Hiện/ẩn Key';
+    eyeBtn.setAttribute('aria-label', 'Hiện hoặc ẩn API Key riêng');
+    eyeBtn.appendChild(createEyeSvg());
+    eyeBtn.addEventListener('click', () => {
+      const show = keyInp.type === 'password';
+      keyInp.type = show ? 'text' : 'password';
+      eyeBtn.classList.toggle('active', show);
+    });
+
+    eyeWrap.appendChild(keyInp);
+    eyeWrap.appendChild(eyeBtn);
+
+    const btnBar = document.createElement('div');
+    btnBar.className = 'ext-key-editor-btns';
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'btn-mini-save';
+    saveBtn.textContent = 'Lưu Key';
+    saveBtn.addEventListener('click', () => {
+      const nextKey = keyInp.value.trim();
+      syncVaultInputsToState();
+      if (nextKey) {
+        m.apiKey = nextKey;
+      } else {
+        delete m.apiKey;
+      }
+      renderAllAiUi();
+      persistVaultQuickChange(nextKey ? `Đã gắn Key riêng cho ${m.model}` : `Đã chuyển ${m.model} về dùng Key chung`);
+    });
+
+    btnBar.appendChild(saveBtn);
+
+    if (hasCustomKey) {
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'btn-mini-clear';
+      clearBtn.textContent = 'Về Key chung';
+      clearBtn.addEventListener('click', () => {
+        syncVaultInputsToState();
+        delete m.apiKey;
+        renderAllAiUi();
+        persistVaultQuickChange(`Đã chuyển ${m.model} về dùng Key chung`);
+      });
+      btnBar.appendChild(clearBtn);
+    }
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn-mini-cancel';
+    cancelBtn.textContent = 'Hủy';
+    cancelBtn.addEventListener('click', () => {
+      keyInp.value = m.apiKey || '';
+      editor.hidden = true;
+    });
+    btnBar.appendChild(cancelBtn);
+
+    keyInp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); saveBtn.click(); }
+      if (e.key === 'Escape') { e.preventDefault(); cancelBtn.click(); }
+    });
+
+    keyBtn.addEventListener('click', () => {
+      const willOpen = editor.hidden;
+      container.querySelectorAll('.ext-key-editor').forEach(el => { el.hidden = true; });
+      editor.hidden = !willOpen;
+      if (willOpen) {
+        keyInp.value = m.apiKey || '';
+        keyInp.focus();
+      }
+    });
+
+    editor.appendChild(eyeWrap);
+    editor.appendChild(btnBar);
+
+    item.appendChild(row);
+    item.appendChild(editor);
+    container.appendChild(item);
   });
 }
 
@@ -663,7 +809,8 @@ function populateUnifiedSelect(selectEl, selectedVal, fallbackVal) {
       const opt = document.createElement('option');
       opt.value = m.id;
       const hostTag = m.baseUrl ? ` (${getHostLabel(m.baseUrl)})` : ' (Vilao)';
-      opt.textContent = m.model + hostTag;
+      const keyTag = m.apiKey ? ' • Key riêng' : '';
+      opt.textContent = m.model + hostTag + keyTag;
       grpExt.appendChild(opt);
     });
     selectEl.appendChild(grpExt);
@@ -797,8 +944,10 @@ function restoreBuiltinGemini() {
 
 function addVilaoModel() {
   const input = document.getElementById('addVilaoModelInput');
+  const keyInput = document.getElementById('addVilaoModelKeyInput');
   if (!input) return;
   const code = input.value.trim();
+  const customKey = keyInput ? keyInput.value.trim() : '';
   if (!code) {
     showStatus('Vui lòng nhập mã model Vilao!');
     input.focus();
@@ -808,7 +957,7 @@ function addVilaoModel() {
 
   const exists = aiState.externalModels.some(m => !m.baseUrl && m.model === code);
   if (exists) {
-    showStatus('Model này đã có trong kho Vilao!');
+    showStatus('Model này đã có — hãy bấm nút Đổi Key trên dòng model đó!');
     input.value = '';
     return;
   }
@@ -818,10 +967,14 @@ function addVilaoModel() {
     model: code,
     label: code
   };
+  if (customKey) {
+    newEntry.apiKey = customKey;
+  }
   aiState.externalModels.push(newEntry);
   input.value = '';
+  if (keyInput) keyInput.value = '';
   renderAllAiUi();
-  persistVaultQuickChange(`Đã thêm model Vilao: ${code}`);
+  persistVaultQuickChange(`Đã thêm model Vilao: ${code}${customKey ? ' (kèm Key riêng)' : ''}`);
 }
 
 function removeExternalModel(extId) {
@@ -1115,6 +1268,12 @@ if (btnAddVilao) btnAddVilao.addEventListener('click', addVilaoModel);
 const addVilaoInput = document.getElementById('addVilaoModelInput');
 if (addVilaoInput) {
   addVilaoInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); addVilaoModel(); }
+  });
+}
+const addVilaoKeyInput = document.getElementById('addVilaoModelKeyInput');
+if (addVilaoKeyInput) {
+  addVilaoKeyInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); addVilaoModel(); }
   });
 }
