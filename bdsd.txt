@@ -45,9 +45,9 @@ const CONFIG = {
 
   // Danh mục sản phẩm tạo đơn Sapo
   products: {
-    20000:  { variantId: 185634645, sku: "KDTV-CB", title: "Sản phẩm - 20K" },
-    50000:  { variantId: 185634646, sku: "KDTV-CT", title: "Sản phẩm - Chi Tiết" },
-    500000: { variantId: 185634647, sku: "KDTV-CS", title: "Sản phẩm - 500K" }
+    20000:  { variantId: 185634645, productId: 69147741, sku: "KDTV-CB", title: "Sản phẩm - 20K" },
+    50000:  { variantId: 185634646, productId: 69147741, sku: "KDTV-CT", title: "Sản phẩm - Chi Tiết" },
+    500000: { variantId: 185634647, productId: 69147741, sku: "KDTV-CS", title: "Sản phẩm - 500K" }
   }
 };
 
@@ -358,10 +358,9 @@ function isSafeToFallback_(orderResult) {
     return true;
   }
 
-  // Lỗi Step 2 HTTP 4xx (dữ liệu hội thoại/page khách cũ bị lỗi) -> Có thể thử khách khác
-  // Tuyệt đối chặn fallback nếu lỗi Payment Transaction Invalid (Sapo đã tạo đơn nhưng báo 422)
-  if (reason.includes("Step 2 HTTP 4")) {
-    if (reason.includes("401") || reason.includes("403") || reason.includes("Payment Transaction Invalid")) return false;
+  // Lỗi Step 2 hoặc Step 3 HTTP 4xx -> Dừng fallback nếu gặp 401/403/422 hoặc Payment Transaction Invalid
+  if (reason.includes("Step 2 HTTP 4") || reason.includes("Step 3 HTTP 4")) {
+    if (reason.includes("401") || reason.includes("403") || reason.includes("422") || reason.includes("Payment Transaction Invalid")) return false;
     return true;
   }
 
@@ -512,10 +511,47 @@ function processFallbackOrderForEntry_(entry, originalResult) {
 }
 
 // ============================================
-// 5. CHUỖI 3 BƯỚC TẠO ĐƠN SAPO HOÀN CHỈNH
+// 5. CHUỖI TẠO ĐƠN SAPO MỚI (unfinished -> calculations -> orders)
 // ============================================
+function fetchSapoConvAccountInfo_(conversationId, pageId, token, tenant) {
+  const useTenant = tenant || CONFIG.sapoTenant;
+  const infoUrl = "https://sapo-socials.sapoapps.vn/api/conversations/" + encodeURIComponent(conversationId) + "/messages?language=vi";
+  const res = UrlFetchApp.fetch(infoUrl, {
+    method: "get",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Bizweb-App-Fpage-Token": token,
+      "X-Sapo-Tenant": useTenant
+    },
+    muteHttpExceptions: true
+  });
+
+  let data = {};
+  try { data = JSON.parse(res.getContentText() || "{}"); } catch (e) {}
+
+  const conv = data.conversation || {};
+  const user = data.user || {};
+  const page = data.page || {};
+
+  const accountId = String(conv.account_id || user.account_id || user.id || data.account_id || "").trim();
+  const fbPageId = String(conv.facebook_page_id || page.facebook_page_id || "").trim();
+  const pageName = String(page.name || conv.page_name || "").trim();
+  const channelUserId = String(user.fb_user_id || user.channel_user_id || conv.channel_user_id || "").trim();
+  const rawChannel = String(conv.channel_type || conv.source || page.channel_type || "").toLowerCase();
+  const sourceName = (rawChannel.indexOf("insta") !== -1 || String(pageId) === "6961e838244df9d04bb4deb0") ? "instagram" : "facebook";
+
+  return {
+    accountId: accountId,
+    fbPageId: fbPageId,
+    pageName: pageName,
+    channelUserId: channelUserId,
+    sourceName: sourceName,
+    assigneeId: conv.assignee_id || 801642
+  };
+}
+
 function createSapoOrder_(params) {
-  const { conversationId, pageId, fbPageId, customerName, amount, token, tenant } = params;
+  const { conversationId, pageId, fbPageId, amount, token, tenant } = params;
   const pkgInfo = resolvePackageAndQuantity_(amount);
   if (!pkgInfo) {
     return { success: false, error: "Số tiền " + amount + " không chia hết cho các gói chuẩn (20k, 50k, 500k)" };
@@ -529,26 +565,18 @@ function createSapoOrder_(params) {
     "X-Sapo-Tenant": useTenant
   };
 
-  const sourceUrl = "https://sapo-socials.sapoapps.vn/social/all?conversationId=" + encodeURIComponent(conversationId) + "&tenant=" + encodeURIComponent(useTenant);
+  // Lấy account_id & thông tin trang của hội thoại
+  const convInfo = fetchSapoConvAccountInfo_(conversationId, pageId, token, useTenant);
+  if (!convInfo.accountId) {
+    return { success: false, error: "Step 1 Không lấy được account_id của hội thoại" };
+  }
 
-  // BƯỚC 1: Khởi tạo Checkout (KHỚP EXTENSION — không gửi shipping/billing address, không gửi line_items)
-  const step1Url = "https://sapo-socials.sapoapps.vn/api/checkouts?is_create_new=false&language=vi";
+  // BƯỚC 1: Mở Draft Order (unfinished)
+  const step1Url = "https://sapo-socials.sapoapps.vn/api/orders/unfinished?language=vi";
   const step1Payload = {
+    account_id: convInfo.accountId,
     page_id: pageId,
-    conversation_id: conversationId,
-    conversation_id_url_param: conversationId,
-    source_url: sourceUrl,
-    checkout: {
-      automatic_discounts_override: true,
-      buyer_accepts_marketing: false,
-      inventory_behaviour: "decrement_obeying_policy_in_specify_location",
-      location_id: CONFIG.locationId,
-      requires_billing_address: false,
-      requires_email: false,
-      requires_shipping_address: false,
-      requires_shipping_method: false,
-      user_id: ""
-    }
+    conversation_id: conversationId
   };
 
   const res1 = UrlFetchApp.fetch(step1Url, {
@@ -559,108 +587,139 @@ function createSapoOrder_(params) {
   });
 
   let data1 = {};
-  try { data1 = JSON.parse(res1.getContentText()); } catch(e) {}
+  try { data1 = JSON.parse(res1.getContentText() || "{}"); } catch (e) {}
 
-  const checkoutToken = (data1.checkout && data1.checkout.token) || (data1 && data1.token);
-  if (!checkoutToken) {
-    return { success: false, error: "Step 1 HTTP " + res1.getResponseCode() + ": " + res1.getContentText().substring(0, 200) };
+  const unfinishedId = (data1.customer_unfinished_order && data1.customer_unfinished_order.id) || data1.id;
+  if (res1.getResponseCode() >= 300 || !unfinishedId) {
+    return { success: false, error: "Step 1 HTTP " + res1.getResponseCode() + ": " + String(res1.getContentText() || "").substring(0, 200) };
   }
 
-  const s1CustomerId = data1.checkout && data1.checkout.customer_id;
-
-  // BƯỚC 2: Chốt đơn với sản phẩm (KHỚP EXTENSION — shipping_address: null, billing_address: null, payment_details)
-  const step2Url = "https://sapo-socials.sapoapps.vn/api/checkouts/" + checkoutToken + "/complete?conversation_id=" + encodeURIComponent(conversationId) + "&page_id=" + encodeURIComponent(pageId) + "&language=vi";
-
+  // BƯỚC 2: Tính toán sản phẩm & giá (calculations)
+  const step2Url = "https://sapo-socials.sapoapps.vn/api/orders/unfinished/" + encodeURIComponent(unfinishedId) + "/calculations?language=vi";
   const noteTitle = (quantity > 1 ? (quantity + "x ") : "") + product.title;
+  const orderNote = params.isFallback
+    ? ("Đơn DỰ PHÒNG chuyển khoản VPBank (" + noteTitle + ")" + (params.originalRemark ? (" | ND: " + params.originalRemark) : ""))
+    : ("Đơn tự động chuyển khoản VPBank (" + noteTitle + ")");
 
-  const step2CheckoutObj = {
-    buyer_accepts_marketing: false,
-    requires_shipping_method: false,
-    requires_billing_address: false,
-    applied_discounts: [],
-    automatic_discounts_override: true,
-    billing_address: null,
+  const useFbPageId = fbPageId || convInfo.fbPageId || "";
+  const tagParts = ["ChatOmniAI"];
+  if (convInfo.channelUserId) tagParts.push("channel_user_id_" + convInfo.channelUserId);
+  if (convInfo.pageName) tagParts.push("page_" + convInfo.pageName);
+  if (useFbPageId) tagParts.push("page_id_" + useFbPageId);
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const draftOrder = {
+    note: orderNote,
     currency: "VND",
-    discount_codes: [],
-    fulfillment_details: null,
-    inventory_behaviour: "decrement_obeying_policy_in_specify_location",
+    status: "open",
+    tags: tagParts.join(","),
+    grams: 1,
     location_id: CONFIG.locationId,
-    name: customerName || "Khách",
-    note: params.isFallback
-      ? ("Đơn DỰ PHÒNG chuyển khoản VPBank (" + noteTitle + ")" + (params.originalRemark ? (" | ND: " + params.originalRemark) : ""))
-      : ("Đơn tự động chuyển khoản VPBank (" + noteTitle + ")"),
-    note_attributes: [],
-    phone: null,
-    requires_email: false,
-    requires_shipping_address: false,
-    shipping_address: null,
+    assignee_id: convInfo.assigneeId || 801642,
+    source_name: convInfo.sourceName,
+    source_identifier: conversationId,
+    created_on: nowSec,
+    modified_on: nowSec,
+    use_customer_default_address: false,
+    tax_exempt: false,
+    taxes_included: false,
+    total_discounts: 0,
+    total_shipping_price: 0,
+    total_line_items_price: amount,
+    line_items_subtotal_price: amount,
+    total_tax: 0,
+    subtotal_price: amount,
+    total_price: amount,
+    applied_discounts: [],
     shipping_lines: [],
-    tax_exempt: null,
-    user_id: "",
-    payment_details: {
-      payment_method_id: 6708489,
-      gateway: "Tiền mặt",
-      amount: amount,
-      reference: ""
-    },
     line_items: [{
       variant_id: product.variantId,
-      custom: false,
+      product_id: product.productId || 69147741,
       quantity: quantity,
-      title: product.title,
-      price: unitPrice,
       price_override: unitPrice,
-      requires_shipping: false,
-      taxable: false
-    }]
+      note: "",
+      taxable: true,
+      requires_shipping: true,
+      grams: 1,
+      custom: false
+    }],
+    note_attributes: [],
+    tax_lines: [],
+    automatic_discounts_override: true,
+    discount_codes: [],
+    discount_applications: [],
+    discount_violations: [],
+    billing_address_matches_shipping_address: true,
+    invoices: [],
+    custom_order_code: null,
+    processed_on: null
   };
-
-  if (s1CustomerId) step2CheckoutObj.customer_id = s1CustomerId;
-
-  const step2Payload = {
-    page_id: pageId,
-    conversation_id: conversationId,
-    conversation_id_url_param: conversationId,
-    facebook_page_id: fbPageId || null,
-    source_url: sourceUrl,
-    comment_id: null,
-    checkout: step2CheckoutObj
-  };
+  if (useFbPageId) {
+    draftOrder.channel_definition = {
+      id: 0,
+      branch_name: convInfo.pageName || "Facebook",
+      branch_external_id: useFbPageId,
+      client_id: "7f74a7472d924136ab5141620a8cfb4a"
+    };
+  }
 
   const res2 = UrlFetchApp.fetch(step2Url, {
     method: "post",
     headers: baseHeaders,
-    payload: JSON.stringify(step2Payload),
+    payload: JSON.stringify({
+      page_id: pageId,
+      conversation_id: conversationId,
+      calculate_draft_order: draftOrder
+    }),
     muteHttpExceptions: true
   });
 
   if (res2.getResponseCode() >= 300) {
-    return { success: false, error: "Step 2 HTTP " + res2.getResponseCode() + ": " + res2.getContentText().substring(0, 300) };
+    return { success: false, error: "Step 2 HTTP " + res2.getResponseCode() + ": " + String(res2.getContentText() || "").substring(0, 300) };
   }
 
-  const data2 = JSON.parse(res2.getContentText());
-  const orderObj = data2.order || (data2.checkout && data2.checkout.order) || data2;
-  const orderId = orderObj.id || (data2.checkout && data2.checkout.order_id);
+  // BƯỚC 3: Chốt đơn + Thanh toán + Xác nhận giao hàng gộp (orders)
+  const step3Url = "https://sapo-socials.sapoapps.vn/api/orders/unfinished/" + encodeURIComponent(unfinishedId) + "/orders?language=vi";
+  const step3Payload = {
+    page_id: pageId,
+    conversation_id: conversationId,
+    terminal_options: {
+      confirm: true,
+      payment: {
+        payment_method_id: 6708489,
+        amount: amount,
+        gateway: "Tiền mặt",
+        reference: "",
+        payment_pending: false
+      },
+      fulfillment: {
+        delivery_method: "pick_up",
+        delivery_status: "delivered"
+      },
+      inventory_behavior: "decrement_obeying_policy_in_specify_location",
+      allow_out_of_stock: false
+    }
+  };
+
+  const res3 = UrlFetchApp.fetch(step3Url, {
+    method: "post",
+    headers: baseHeaders,
+    payload: JSON.stringify(step3Payload),
+    muteHttpExceptions: true
+  });
+
+  if (res3.getResponseCode() >= 300) {
+    return { success: false, error: "Step 3 HTTP " + res3.getResponseCode() + ": " + String(res3.getContentText() || "").substring(0, 300) };
+  }
+
+  let data3 = {};
+  try { data3 = JSON.parse(res3.getContentText() || "{}"); } catch (e) {}
+  const orderObj = data3.order || data3;
+  const orderId = orderObj.id || data3.order_id;
 
   if (!orderId) {
-    return { success: false, error: "Step 2 không trả về Order ID" };
+    return { success: false, error: "Step 3 không trả về Order ID" };
   }
-
-  // BƯỚC 3: Xác nhận giao hàng (KHỚP EXTENSION — payload đơn giản)
-  try {
-    const step3Url = "https://sapo-socials.sapoapps.vn/api/order/fulfillments/" + orderId + "?language=vi";
-    const step3Payload = {
-      delivery_method: "pick_up",
-      delivery_status: "delivered"
-    };
-
-    UrlFetchApp.fetch(step3Url, {
-      method: "post",
-      headers: baseHeaders,
-      payload: JSON.stringify(step3Payload),
-      muteHttpExceptions: true
-    });
-  } catch (errFulfill) {}
 
   // BƯỚC 4: Tự động gắn nhãn "Đã thanh toán" (màu vàng) cho đúng hội thoại vừa tạo đơn
   try {
@@ -1519,7 +1578,7 @@ function formatOrderErrorShort_(reason) {
   if (r.indexOf("Payment Transaction Invalid") !== -1) return " (Sapo lỗi 422 — KT lại đơn trên Sapo)";
   if (r.indexOf("Thiếu Token") !== -1 || r.indexOf("401") !== -1 || r.indexOf("403") !== -1) return " (Thiếu/hết Token Sapo)";
   if (r.indexOf("Không tìm thấy khách") !== -1 || r.indexOf("Không có khách dự phòng") !== -1) return " (Chưa có khách khớp/dự phòng)";
-  const httpMatch = r.match(/Step\s*[12]\s*HTTP\s*(\d+)/i);
+  const httpMatch = r.match(/Step\s*[123]\s*HTTP\s*(\d+)/i);
   if (httpMatch && httpMatch[1]) return " (Lỗi Sapo HTTP " + httpMatch[1] + ")";
   return " (" + (r.length > 60 ? (r.substring(0, 57) + "...") : r) + ")";
 }

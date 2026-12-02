@@ -48,9 +48,9 @@ try {
         LOCATION_ID: 885876,
         DEFAULT_TENANT: "janet.mysapo.net",
         PRODUCTS: {
-          20000:  { variantId: 185634645, title: "Sản phẩm - 20K" },
-          50000:  { variantId: 185634646, title: "Sản phẩm - Chi Tiết" },
-          500000: { variantId: 185634647, title: "Sản phẩm - 500K" }
+          20000:  { variantId: 185634645, productId: 69147741, title: "Sản phẩm - 20K" },
+          50000:  { variantId: 185634646, productId: 69147741, title: "Sản phẩm - Chi Tiết" },
+          500000: { variantId: 185634647, productId: 69147741, title: "Sản phẩm - 500K" }
         }
       }
     },
@@ -621,141 +621,187 @@ try {
         }
 
         try {
-          // === BƯỚC 1: TẠO CHECKOUT TRỐNG ===
-          self.utils.toast("⏳ (1/3) Tạo giỏ hàng...", "info");
+          const extractErr = (d, status) => {
+            const errObj = d?.errors || d?.error?.message || d?.error || d?.message;
+            return (typeof errObj === 'object' && errObj !== null) ? JSON.stringify(errObj) : (errObj || status);
+          };
+
+          // === LẤY account_id & THÔNG TIN TRANG NẾU CHƯA CÓ SẴN ===
+          let accountId = currentCustomerId || "";
+          let fbPageId = currentFbPageId || "";
+          let pageName = "";
+          let channelUserId = "";
+          let sourceName = String(currentPageId) === "6961e838244df9d04bb4deb0" ? "instagram" : "facebook";
+          let assigneeId = 801642;
+
+          if (!accountId) {
+            const infoRes = await fetch(
+              `https://sapo-socials.sapoapps.vn/api/conversations/${encodeURIComponent(conversationId)}/messages?language=vi`,
+              { method: "GET", headers }
+            );
+            const infoData = await infoRes.json().catch(() => ({}));
+            const conv = infoData?.conversation || {};
+            const user = infoData?.user || {};
+            const page = infoData?.page || {};
+            accountId = String(conv.account_id || user.account_id || user.id || infoData?.account_id || "").trim();
+            if (!fbPageId) fbPageId = String(conv.facebook_page_id || page.facebook_page_id || "").trim();
+            pageName = String(page.name || conv.page_name || "").trim();
+            channelUserId = String(user.fb_user_id || user.channel_user_id || conv.channel_user_id || "").trim();
+            const rawCh = String(conv.channel_type || conv.source || page.channel_type || "").toLowerCase();
+            if (rawCh.includes("insta")) sourceName = "instagram";
+            if (conv.assignee_id) assigneeId = conv.assignee_id;
+          }
+
+          if (!accountId) {
+            throw new Error("Không lấy được account_id của khách! Hãy bấm tải lại trang hoặc chọn lại đoạn chat.");
+          }
+
+          // === BƯỚC 1: TẠO ĐƠN NHÁP (unfinished) ===
+          self.utils.toast("⏳ (1/3) Tạo đơn nháp...", "info");
           const res1 = await fetch(
-            "https://sapo-socials.sapoapps.vn/api/checkouts?is_create_new=false&language=vi",
+            "https://sapo-socials.sapoapps.vn/api/orders/unfinished?language=vi",
             {
               method: "POST",
-              headers: headers,
+              headers,
+              body: JSON.stringify({
+                account_id: accountId,
+                page_id: currentPageId,
+                conversation_id: conversationId
+              })
+            }
+          );
+
+          const data1 = await res1.json().catch(() => ({}));
+          if (!res1.ok) {
+            throw new Error("Lỗi bước 1: " + extractErr(data1, res1.status));
+          }
+
+          const unfinishedId = data1?.customer_unfinished_order?.id || data1?.id;
+          if (!unfinishedId) throw new Error("Không lấy được mã đơn nháp (unfinished id)!");
+
+          await self.utils.wait(200);
+
+          // === BƯỚC 2: TÍNH TOÁN SẢN PHẨM & GIÁ (calculations) ===
+          self.utils.toast("⏳ (2/3) Thêm sản phẩm & tính giá...", "info");
+          const tagParts = ["ChatOmniAI"];
+          if (channelUserId) tagParts.push("channel_user_id_" + channelUserId);
+          if (pageName) tagParts.push("page_" + pageName);
+          if (fbPageId) tagParts.push("page_id_" + fbPageId);
+
+          const nowSec = Math.floor(Date.now() / 1000);
+          const draftOrder = {
+            note: "",
+            currency: "VND",
+            status: "open",
+            tags: tagParts.join(","),
+            grams: 1,
+            location_id: self.CONFIG.API.LOCATION_ID,
+            assignee_id: assigneeId,
+            source_name: sourceName,
+            source_identifier: conversationId,
+            created_on: nowSec,
+            modified_on: nowSec,
+            use_customer_default_address: false,
+            tax_exempt: false,
+            taxes_included: false,
+            total_discounts: 0,
+            total_shipping_price: 0,
+            total_line_items_price: amount,
+            line_items_subtotal_price: amount,
+            total_tax: 0,
+            subtotal_price: amount,
+            total_price: amount,
+            applied_discounts: [],
+            shipping_lines: [],
+            line_items: [{
+              variant_id: productInfo.variantId,
+              product_id: productInfo.productId || 69147741,
+              quantity: 1,
+              price_override: amount,
+              note: "",
+              taxable: true,
+              requires_shipping: true,
+              grams: 1,
+              custom: false
+            }],
+            note_attributes: [],
+            tax_lines: [],
+            automatic_discounts_override: true,
+            discount_codes: [],
+            discount_applications: [],
+            discount_violations: [],
+            billing_address_matches_shipping_address: true,
+            invoices: [],
+            custom_order_code: null,
+            processed_on: null
+          };
+          if (fbPageId) {
+            draftOrder.channel_definition = {
+              id: 0,
+              branch_name: pageName || "Facebook",
+              branch_external_id: fbPageId,
+              client_id: "7f74a7472d924136ab5141620a8cfb4a"
+            };
+          }
+
+          const res2 = await fetch(
+            `https://sapo-socials.sapoapps.vn/api/orders/unfinished/${encodeURIComponent(unfinishedId)}/calculations?language=vi`,
+            {
+              method: "POST",
+              headers,
               body: JSON.stringify({
                 page_id: currentPageId,
                 conversation_id: conversationId,
-                conversation_id_url_param: conversationId,
-                source_url: sourceUrl,
-                checkout: {
-                  automatic_discounts_override: true,
-                  buyer_accepts_marketing: false,
-                  inventory_behaviour: "decrement_obeying_policy_in_specify_location",
-                  location_id: self.CONFIG.API.LOCATION_ID,
-                  requires_billing_address: false,
-                  requires_email: false,
-                  requires_shipping_address: false,
-                  requires_shipping_method: false,
-                  user_id: ""
+                calculate_draft_order: draftOrder
+              })
+            }
+          );
+
+          const data2 = await res2.json().catch(() => ({}));
+          if (!res2.ok) {
+            throw new Error("Lỗi bước 2: " + extractErr(data2, res2.status));
+          }
+
+          await self.utils.wait(200);
+
+          // === BƯỚC 3: CHỐT ĐƠN + THANH TOÁN + GIAO HÀNG (orders) ===
+          self.utils.toast("⏳ (3/3) Chốt đơn + Thanh toán + Giao hàng...", "info");
+          const res3 = await fetch(
+            `https://sapo-socials.sapoapps.vn/api/orders/unfinished/${encodeURIComponent(unfinishedId)}/orders?language=vi`,
+            {
+              method: "POST",
+              headers,
+              body: JSON.stringify({
+                page_id: currentPageId,
+                conversation_id: conversationId,
+                terminal_options: {
+                  confirm: true,
+                  payment: {
+                    payment_method_id: 6708489,
+                    amount: amount,
+                    gateway: "Tiền mặt",
+                    reference: "",
+                    payment_pending: false
+                  },
+                  fulfillment: {
+                    delivery_method: "pick_up",
+                    delivery_status: "delivered"
+                  },
+                  inventory_behavior: "decrement_obeying_policy_in_specify_location",
+                  allow_out_of_stock: false
                 }
               })
             }
           );
 
-          const data1 = await res1.json();
-          if (!res1.ok) {
-            let errObj = data1?.errors || data1?.error;
-            let errDetail = (typeof errObj === 'object' && errObj !== null) ? JSON.stringify(errObj) : (errObj || res1.status);
-            throw new Error("Lỗi bước 1: " + errDetail);
+          const data3 = await res3.json().catch(() => ({}));
+          if (!res3.ok) {
+            throw new Error("Lỗi bước 3: " + extractErr(data3, res3.status));
           }
 
-          const checkoutToken = data1?.checkout?.token || data1?.token;
-          if (!checkoutToken) throw new Error("Không lấy được checkout token!");
-          
-          const s1CustomerId = data1?.checkout?.customer_id; // Lấy customer_id nếu Sapo trả về ở B1
-
-          // Nghỉ 300ms tránh nghẽn server
-          await self.utils.wait(300);
-
-          // === BƯỚC 2: CHỐT ĐƠN VỚI SẢN PHẨM ===
-          self.utils.toast("⏳ (2/3) Chốt đơn + Thanh toán...", "info");
-          const completeUrl = `https://sapo-socials.sapoapps.vn/api/checkouts/${checkoutToken}/complete?conversation_id=${conversationId}&page_id=${currentPageId}&language=vi`;
-
-          const res2 = await fetch(completeUrl, {
-            method: "POST",
-            headers: headers,
-            body: JSON.stringify({
-              page_id: currentPageId,
-              conversation_id: conversationId,
-              conversation_id_url_param: conversationId,
-              facebook_page_id: currentFbPageId || null,
-              source_url: sourceUrl,
-              comment_id: null,
-              checkout: Object.assign({
-                buyer_accepts_marketing: false,
-                requires_shipping_method: false,
-                requires_billing_address: false,
-                applied_discounts: [],
-                automatic_discounts_override: true,
-                billing_address: null,
-                currency: "VND",
-                discount_codes: [],
-                fulfillment_details: null,
-                inventory_behaviour: "decrement_obeying_policy_in_specify_location",
-                location_id: self.CONFIG.API.LOCATION_ID,
-                name: customerName,
-                note: "",
-                note_attributes: [],
-                phone: null,
-                requires_email: false,
-                requires_shipping_address: false,
-                shipping_address: null,
-                shipping_lines: [],
-                tax_exempt: null,
-                user_id: "",
-                payment_details: {
-                  payment_method_id: 6708489,
-                  gateway: "Tiền mặt",
-                  amount: amount,
-                  reference: ""
-                },
-                line_items: [{
-                  variant_id: productInfo.variantId,
-                  custom: false,
-                  quantity: 1,
-                  title: productInfo.title,
-                  price: amount,
-                  price_override: amount,
-                  requires_shipping: false,
-                  taxable: false
-                }]
-              }, s1CustomerId ? { customer_id: s1CustomerId } : {})
-            })
-          });
-
-          const data2 = await res2.json();
-          if (!res2.ok) {
-            let errObj = data2?.errors || data2?.error;
-            let errDetail = (typeof errObj === 'object' && errObj !== null) ? JSON.stringify(errObj) : (errObj || res2.status);
-            throw new Error("Lỗi bước 2: " + errDetail);
-          }
-
-          // === BƯỚC 3: XÁC NHẬN GIAO HÀNG ===
-          const orderId = data2?.order?.id;
+          const orderId = data3?.order?.id || data3?.order_id;
           if (orderId) {
-            try {
-              self.utils.toast("⏳ (3/3) Xác nhận giao hàng...", "info");
-              await self.utils.wait(300);
-
-              const res3 = await fetch(
-                `https://sapo-socials.sapoapps.vn/api/order/fulfillments/${orderId}?language=vi`,
-                {
-                  method: "POST",
-                  headers: headers,
-                  body: JSON.stringify({
-                    delivery_method: "pick_up",
-                    delivery_status: "delivered"
-                  })
-                }
-              );
-
-              if (!res3.ok) {
-                const data3 = await res3.json().catch(() => ({}));
-                console.warn("[SA] Fulfillment warning:", data3);
-                self.utils.toast("⚠️ Đã tạo đơn + thanh toán, nhưng giao hàng tự động thất bại.", "info", 4000);
-              } else {
-                self.utils.toast("✅ Đã chốt đơn " + self.CONFIG.LABELS[amount] + "k + Thanh toán + Giao hàng!", "success");
-              }
-            } catch (e3) {
-              console.warn("[SA] Fulfillment error:", e3);
-              self.utils.toast("⚠️ Đã tạo đơn + thanh toán OK. Giao hàng tự động lỗi.", "info", 4000);
-            }
+            self.utils.toast("✅ Đã chốt đơn " + self.CONFIG.LABELS[amount] + "k + Thanh toán + Giao hàng!", "success");
           } else {
             self.utils.toast("✅ Đã chốt đơn " + self.CONFIG.LABELS[amount] + "k + Thanh toán!", "success");
           }
