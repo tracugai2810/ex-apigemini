@@ -1466,7 +1466,7 @@ const bgContextService = {
 };
 
 function broadcastMessage(msg) {
-  chrome.tabs.query({}, (tabs) => {
+  chrome.tabs.query({ url: ['*://*.mysapo.net/*', '*://*.sapoapps.vn/*'] }, (tabs) => {
     if (tabs && tabs.length > 0) {
       tabs.forEach(tab => {
         chrome.tabs.sendMessage(tab.id, msg).catch(() => {});

@@ -844,6 +844,37 @@ function scanMobileTaggedConversations_() {
   const scannedConvIds = {};
   let anySourceSucceeded = false;
 
+  // Đọc bảng Transfers 1 lần duy nhất ra bộ nhớ đầu chu kỳ để không phải đọc lặp lại theo từng khách
+  let transferSheet = null;
+  const pendingConvMap = {};
+  const firstRowByConvMap = {};
+  let nextRowStt = 1;
+  let sheetCacheReady = false;
+  try {
+    const ss = getSpreadsheet_();
+    if (ss) {
+      transferSheet = ss.getSheetByName("Transfers");
+      if (transferSheet) {
+        const sheetRows = transferSheet.getDataRange().getValues();
+        nextRowStt = sheetRows.length;
+        for (let r = 1; r < sheetRows.length; r++) {
+          const rCid = String(sheetRows[r][1] || "").trim();
+          if (!rCid) continue;
+          if (!firstRowByConvMap[rCid]) {
+            firstRowByConvMap[rCid] = r + 1;
+          }
+          const rStatus = String(sheetRows[r][5] || "").trim().toUpperCase();
+          if (rStatus === "PENDING") {
+            pendingConvMap[rCid] = true;
+          }
+        }
+        sheetCacheReady = true;
+      }
+    }
+  } catch (eCache) {
+    sheetCacheReady = false;
+  }
+
   function processConvList_(convs, sourceLabel) {
     if (!convs || !Array.isArray(convs)) return;
     convs.forEach(function(conv) {
@@ -911,15 +942,51 @@ function scanMobileTaggedConversations_() {
 
       if (!hasTagBangGia) return;
 
-      const existing = findPendingRecordByConvId_(convId);
-      if (!existing) {
-        registerPendingTransfer_({
-          convId: convId,
-          pageId: pageId,
-          fbPageId: fbPageId,
-          customerName: customerName
-        });
+      if (sheetCacheReady && transferSheet) {
+        const cleanCid = String(convId).trim();
+        if (pendingConvMap[cleanCid]) return;
+
+        const nowStr = new Date().toLocaleString("vi-VN");
+        const existingRowNum = firstRowByConvMap[cleanCid] || -1;
+        if (existingRowNum > 0) {
+          transferSheet.getRange(existingRowNum, 3, 1, 4).setValues([[
+            pageId,
+            fbPageId || "",
+            customerName || "Khách Hàng",
+            "PENDING"
+          ]]);
+          transferSheet.getRange(existingRowNum, 9).setValue(nowStr);
+          Logger.log("✅ Đã cập nhật dòng " + existingRowNum + " cho khách: " + customerName);
+        } else {
+          transferSheet.appendRow([
+            nextRowStt,
+            convId,
+            pageId,
+            fbPageId || "",
+            customerName || "Khách Hàng",
+            "PENDING",
+            "",
+            "",
+            nowStr,
+            ""
+          ]);
+          nextRowStt = nextRowStt + 1;
+          firstRowByConvMap[cleanCid] = nextRowStt;
+          Logger.log("✅ Đã thêm mới dòng cho khách: " + customerName);
+        }
+        pendingConvMap[cleanCid] = true;
         Logger.log("📱 Mobile: Đã thêm khách '" + customerName + "' (convId: " + convId + ", Page: " + pageId + ") vào Google Sheet!");
+      } else {
+        const existing = findPendingRecordByConvId_(convId);
+        if (!existing) {
+          registerPendingTransfer_({
+            convId: convId,
+            pageId: pageId,
+            fbPageId: fbPageId,
+            customerName: customerName
+          });
+          Logger.log("📱 Mobile: Đã thêm khách '" + customerName + "' (convId: " + convId + ", Page: " + pageId + ") vào Google Sheet!");
+        }
       }
     });
   }

@@ -1,0 +1,74 @@
+{
+  "manifest_version": 3,
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuN7eEtOS4xD2vetxn53ou3Dov3KVThrd945kDgM83F6PnvbesgD7PZnrjRbpH5d6yo/rjHOAwne+bwJOchagoXbDdzVokg4lDAf7k3ROlV/jaEwWoeyO9fKSJnnu4vSk5S3ualSbdBSRM4d5cYkjZgGEXHCfKOQtWqt4y9Q5Pfa/hsZNN42K5B3zkI1C3YStiQuL0L90iG/I/RefHlyTY+vLHk+U8TAB/GeWH4W8kq3UF9C1b9N7Vt76/biqTZVqXINwfASi9L4vETxQ/WA7M8DuzxFeeTDHamAES2XPml+2BuWxP6q3zGH/STNh1mK6lY15D+rfoEybXNqrzc1EQQIDAQAB",
+  "name": "Sapo Auto Order & AI Popup (tool-kinh-dich)",
+  "version": "1.2.0",
+  "description": "Sapo Auto Order (tạo đơn, quét OCR) với Gemini + Claude popup",
+  "permissions": [
+    "clipboardWrite",
+    "storage",
+    "unlimitedStorage",
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>",
+    "https://generativelanguage.googleapis.com/*",
+    "https://open.bigmodel.cn/*",
+    "https://api.z.ai/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "options.html",
+    "default_icon": {
+      "16": "icon16.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": false
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.mysapo.net/*",
+        "*://*.sapoapps.vn/*"
+      ],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_origin_as_fallback": true
+    },
+    {
+      "matches": [
+        "*://luc-hao-app-ten.vercel.app/*",
+        "*://dshc-luc-hao.vercel.app/*"
+      ],
+      "js": ["app_automator.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": ["*://business.facebook.com/*"],
+      "js": ["fb-content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["inject.js"],
+      "matches": ["*://*.sapoapps.vn/*", "*://*.mysapo.net/*"]
+    }
+  ],
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}

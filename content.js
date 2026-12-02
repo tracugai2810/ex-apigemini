@@ -26,10 +26,6 @@ try {
   const SapoAuto_v1 = {
     // 1. CẤU HÌNH HỆ THỐNG
     CONFIG: {
-      SKU: { 20000: "KDTV-CB", 50000: "KDTV-CT", 500000: "KDTV-CS" },
-      AMOUNTS: [20000, 50000, 500000],
-      LABELS: { 20000: "20", 50000: "50", 500000: "500" },
-      CLS: { 20000: "btn-20k", 50000: "btn-50k", 500000: "btn-500k" },
       SKIP_W: ["avatar", "emoji", "sticker", "icon", "logo", "favicon", "gravatar", "badge", "sprite", "profile", "gif", "svg"],
       luchaoUrl: "https://dshc-luc-hao.vercel.app/",
       TIMEZONES: [
@@ -46,12 +42,7 @@ try {
       ],
       API: {
         LOCATION_ID: 885876,
-        DEFAULT_TENANT: "janet.mysapo.net",
-        PRODUCTS: {
-          20000:  { variantId: 185634645, productId: 69147741, title: "Sản phẩm - 20K" },
-          50000:  { variantId: 185634646, productId: 69147741, title: "Sản phẩm - Chi Tiết" },
-          500000: { variantId: 185634647, productId: 69147741, title: "Sản phẩm - 500K" }
-        }
+        DEFAULT_TENANT: "janet.mysapo.net"
       }
     },
 
@@ -561,258 +552,48 @@ try {
             self.STATE.activePorts.delete(serial);
           }
         } catch(e) {}
+      },
+
+      bindQuestionDraft(questionInput, qKey) {
+        if (!questionInput || !qKey) return;
+        const saveQuestionDraft = (textVal) => {
+          if (typeof chrome !== "undefined" && chrome?.storage?.local) {
+            chrome.storage.local.set({ [qKey]: { text: textVal, savedAt: Date.now() } });
+          }
+        };
+        if (typeof chrome !== "undefined" && chrome?.storage?.local) {
+          chrome.storage.local.get([qKey], (res) => {
+            const qRaw = res?.[qKey];
+            const qText = (typeof qRaw === 'string') ? qRaw : (qRaw?.text || '');
+            if (qText && !questionInput.value) {
+              questionInput.value = qText;
+            }
+          });
+        }
+        let qSaveTimer = null;
+        questionInput.oninput = (e) => {
+          const textVal = e.target.value;
+          if (qSaveTimer) clearTimeout(qSaveTimer);
+          qSaveTimer = setTimeout(() => {
+            qSaveTimer = null;
+            saveQuestionDraft(textVal);
+          }, 400);
+        };
+        questionInput.onblur = (e) => {
+          if (qSaveTimer) {
+            clearTimeout(qSaveTimer);
+            qSaveTimer = null;
+            saveQuestionDraft(e.target.value);
+          }
+        };
       }
     },
 
     // 4. (ĐÃ CHUYỂN SANG API — KHÔNG CẦN DOM SELECTORS)
     dom: {},
 
-    // 5. LOGIC TẠO ĐƠN BẰNG API (CORE ORDER LOGIC — v2.0)
-    core: {
-      async runOrder(amount) {
-        const self = SapoAuto_v1;
-        if (self.STATE.busy) return;
-
-        const productInfo = self.CONFIG.API.PRODUCTS[amount];
-        if (!productInfo) return;
-
-        // === PRE-CHECKS ===
-        const currentToken = self.STATE.myToken || sessionStorage.getItem('sapo_token');
-        if (!currentToken) {
-          self.utils.toast("❌ Chưa bắt được Token! Hãy F5 lại trang.", "error");
-          return;
-        }
-
-        const urlParams = new URLSearchParams(window.location.search);
-        const conversationId = urlParams.get('conversationId') || urlParams.get('conversation_id');
-        const tenant = urlParams.get('tenant') || self.CONFIG.API.DEFAULT_TENANT;
-
-        if (!conversationId) {
-          self.utils.toast("❌ Chọn 1 đoạn chat trước khi chốt đơn!", "error");
-          return;
-        }
-
-        // Lấy page info từ Map (nhờ postMessage) hoặc Fallback từ sessionStorage
-        const pageInfo = self.STATE.pageMap.get(conversationId);
-        const currentPageId = (pageInfo && pageInfo.pageId) || sessionStorage.getItem('sapo_page_' + conversationId);
-        const currentFbPageId = (pageInfo && pageInfo.fbPageId) || sessionStorage.getItem('sapo_fb_page_' + conversationId) || "";
-        const currentCustomerId = (pageInfo && pageInfo.customerId) || sessionStorage.getItem('sapo_customer_' + conversationId) || "";
-
-        if (!currentPageId) {
-          self.utils.toast("❌ Chưa bắt được Page ID! Click vào 1 hội thoại rồi thử lại.", "error");
-          return;
-        }
-
-        self.STATE.busy = true;
-        self.utils.toast("⏳ Đang tạo đơn " + self.CONFIG.LABELS[amount] + "k...", "info");
-
-        const sourceUrl = `https://sapo-socials.sapoapps.vn/social/all?conversationId=${conversationId}&tenant=${tenant}`;
-        const headers = {
-          "Content-Type": "application/json",
-          "X-Bizweb-App-Fpage-Token": currentToken,
-          "X-Sapo-Tenant": tenant
-        };
-
-        // --- TRÍCH XUẤT TÊN KHÁCH HÀNG ---
-        let customerName = "Khách Hàng Facebook";
-        const nameEl = document.querySelector('[data-for="_tip_conversation-user-name"]');
-        if (nameEl && nameEl.innerText && nameEl.innerText.trim() !== "") {
-            customerName = nameEl.innerText.trim();
-        }
-
-        try {
-          const extractErr = (d, status) => {
-            const errObj = d?.errors || d?.error?.message || d?.error || d?.message;
-            return (typeof errObj === 'object' && errObj !== null) ? JSON.stringify(errObj) : (errObj || status);
-          };
-
-          // === LẤY account_id & THÔNG TIN TRANG NẾU CHƯA CÓ SẴN ===
-          let accountId = currentCustomerId || "";
-          let fbPageId = currentFbPageId || "";
-          let pageName = "";
-          let channelUserId = "";
-          let sourceName = String(currentPageId) === "6961e838244df9d04bb4deb0" ? "instagram" : "facebook";
-          let assigneeId = 801642;
-
-          if (!accountId) {
-            const infoRes = await fetch(
-              `https://sapo-socials.sapoapps.vn/api/conversations/${encodeURIComponent(conversationId)}/messages?language=vi`,
-              { method: "GET", headers }
-            );
-            const infoData = await infoRes.json().catch(() => ({}));
-            const conv = infoData?.conversation || {};
-            const user = infoData?.user || {};
-            const page = infoData?.page || {};
-            accountId = String(conv.account_id || user.account_id || user.id || infoData?.account_id || "").trim();
-            if (!fbPageId) fbPageId = String(conv.facebook_page_id || page.facebook_page_id || "").trim();
-            pageName = String(page.name || conv.page_name || "").trim();
-            channelUserId = String(user.fb_user_id || user.channel_user_id || conv.channel_user_id || "").trim();
-            const rawCh = String(conv.channel_type || conv.source || page.channel_type || "").toLowerCase();
-            if (rawCh.includes("insta")) sourceName = "instagram";
-            if (conv.assignee_id) assigneeId = conv.assignee_id;
-          }
-
-          if (!accountId) {
-            throw new Error("Không lấy được account_id của khách! Hãy bấm tải lại trang hoặc chọn lại đoạn chat.");
-          }
-
-          // === BƯỚC 1: TẠO ĐƠN NHÁP (unfinished) ===
-          self.utils.toast("⏳ (1/3) Tạo đơn nháp...", "info");
-          const res1 = await fetch(
-            "https://sapo-socials.sapoapps.vn/api/orders/unfinished?language=vi",
-            {
-              method: "POST",
-              headers,
-              body: JSON.stringify({
-                account_id: accountId,
-                page_id: currentPageId,
-                conversation_id: conversationId
-              })
-            }
-          );
-
-          const data1 = await res1.json().catch(() => ({}));
-          if (!res1.ok) {
-            throw new Error("Lỗi bước 1: " + extractErr(data1, res1.status));
-          }
-
-          const unfinishedId = data1?.customer_unfinished_order?.id || data1?.id;
-          if (!unfinishedId) throw new Error("Không lấy được mã đơn nháp (unfinished id)!");
-
-          await self.utils.wait(200);
-
-          // === BƯỚC 2: TÍNH TOÁN SẢN PHẨM & GIÁ (calculations) ===
-          self.utils.toast("⏳ (2/3) Thêm sản phẩm & tính giá...", "info");
-          const tagParts = ["ChatOmniAI"];
-          if (channelUserId) tagParts.push("channel_user_id_" + channelUserId);
-          if (pageName) tagParts.push("page_" + pageName);
-          if (fbPageId) tagParts.push("page_id_" + fbPageId);
-
-          const nowSec = Math.floor(Date.now() / 1000);
-          const draftOrder = {
-            note: "",
-            currency: "VND",
-            status: "open",
-            tags: tagParts.join(","),
-            grams: 1,
-            location_id: self.CONFIG.API.LOCATION_ID,
-            assignee_id: assigneeId,
-            source_name: sourceName,
-            source_identifier: conversationId,
-            created_on: nowSec,
-            modified_on: nowSec,
-            use_customer_default_address: false,
-            tax_exempt: false,
-            taxes_included: false,
-            total_discounts: 0,
-            total_shipping_price: 0,
-            total_line_items_price: amount,
-            line_items_subtotal_price: amount,
-            total_tax: 0,
-            subtotal_price: amount,
-            total_price: amount,
-            applied_discounts: [],
-            shipping_lines: [],
-            line_items: [{
-              variant_id: productInfo.variantId,
-              product_id: productInfo.productId || 69147741,
-              quantity: 1,
-              price_override: amount,
-              note: "",
-              taxable: true,
-              requires_shipping: true,
-              grams: 1,
-              custom: false
-            }],
-            note_attributes: [],
-            tax_lines: [],
-            automatic_discounts_override: true,
-            discount_codes: [],
-            discount_applications: [],
-            discount_violations: [],
-            billing_address_matches_shipping_address: true,
-            invoices: [],
-            custom_order_code: null,
-            processed_on: null
-          };
-          if (fbPageId) {
-            draftOrder.channel_definition = {
-              id: 0,
-              branch_name: pageName || "Facebook",
-              branch_external_id: fbPageId,
-              client_id: "7f74a7472d924136ab5141620a8cfb4a"
-            };
-          }
-
-          const res2 = await fetch(
-            `https://sapo-socials.sapoapps.vn/api/orders/unfinished/${encodeURIComponent(unfinishedId)}/calculations?language=vi`,
-            {
-              method: "POST",
-              headers,
-              body: JSON.stringify({
-                page_id: currentPageId,
-                conversation_id: conversationId,
-                calculate_draft_order: draftOrder
-              })
-            }
-          );
-
-          const data2 = await res2.json().catch(() => ({}));
-          if (!res2.ok) {
-            throw new Error("Lỗi bước 2: " + extractErr(data2, res2.status));
-          }
-
-          await self.utils.wait(200);
-
-          // === BƯỚC 3: CHỐT ĐƠN + THANH TOÁN + GIAO HÀNG (orders) ===
-          self.utils.toast("⏳ (3/3) Chốt đơn + Thanh toán + Giao hàng...", "info");
-          const res3 = await fetch(
-            `https://sapo-socials.sapoapps.vn/api/orders/unfinished/${encodeURIComponent(unfinishedId)}/orders?language=vi`,
-            {
-              method: "POST",
-              headers,
-              body: JSON.stringify({
-                page_id: currentPageId,
-                conversation_id: conversationId,
-                terminal_options: {
-                  confirm: true,
-                  payment: {
-                    payment_method_id: 6708489,
-                    amount: amount,
-                    gateway: "Tiền mặt",
-                    reference: "",
-                    payment_pending: false
-                  },
-                  fulfillment: {
-                    delivery_method: "pick_up",
-                    delivery_status: "delivered"
-                  },
-                  inventory_behavior: "decrement_obeying_policy_in_specify_location",
-                  allow_out_of_stock: false
-                }
-              })
-            }
-          );
-
-          const data3 = await res3.json().catch(() => ({}));
-          if (!res3.ok) {
-            throw new Error("Lỗi bước 3: " + extractErr(data3, res3.status));
-          }
-
-          const orderId = data3?.order?.id || data3?.order_id;
-          if (orderId) {
-            self.utils.toast("✅ Đã chốt đơn " + self.CONFIG.LABELS[amount] + "k + Thanh toán + Giao hàng!", "success");
-          } else {
-            self.utils.toast("✅ Đã chốt đơn " + self.CONFIG.LABELS[amount] + "k + Thanh toán!", "success");
-          }
-        } catch (e) {
-          self.utils.toast("❌ " + e.message, "error");
-          console.error("[SA] Order API error:", e);
-        } finally {
-          self.STATE.busy = false;
-        }
-      }
-    },
+    // 5. (ĐÃ GỠ BỎ NÚT TẠO ĐƠN THỦ CÔNG — HỆ THỐNG CHẠY TỰ ĐỘNG 24/7)
+    core: {},
 
     // 6. HỆ THỐNG HIỂN THỊ (UI SYSTEM)
     ui: {
@@ -1318,20 +1099,6 @@ try {
         // stopAll cho các nút con
         const stopAll = (e) => { e.stopPropagation(); if(e.stopImmediatePropagation) e.stopImmediatePropagation(); };
 
-        self.CONFIG.AMOUNTS.forEach(a => {
-          const btn = document.createElement("button");
-          btn.className = "ocr-btn " + self.CONFIG.CLS[a];
-          btn.textContent = self.CONFIG.LABELS[a];
-          btn.title = "Chốt " + self.CONFIG.LABELS[a] + "k";
-          btn.onclick = (e) => {
-            stopAll(e);
-            self.core.runOrder(a);
-          };
-          btn.onmousedown = stopAll;
-          btn.onmouseup = stopAll;
-          badge.appendChild(btn);
-        });
-
         // NEW: Manual Serial Entry UI + OCR Scan Button
         const inputWrapper = document.createElement("div");
         inputWrapper.className = "sa-serial-input-wrapper";
@@ -1471,22 +1238,7 @@ try {
           questionInput.type = "text";
           questionInput.className = "sa-question-input";
           questionInput.placeholder = "Nhập câu hỏi...";
-          const qKey = "sa_question_serial_" + val;
-          if (typeof chrome !== "undefined" && chrome?.storage?.local) {
-            chrome.storage.local.get([qKey], (res) => {
-              const qRaw = res?.[qKey];
-              const qText = (typeof qRaw === 'string') ? qRaw : (qRaw?.text || '');
-              if (qText && !questionInput.value) {
-                questionInput.value = qText;
-              }
-            });
-          }
-          questionInput.oninput = (e) => {
-            const textVal = e.target.value;
-            if (typeof chrome !== "undefined" && chrome?.storage?.local) {
-              chrome.storage.local.set({ [qKey]: { text: textVal, savedAt: Date.now() } });
-            }
-          };
+          self.utils.bindQuestionDraft(questionInput, "sa_question_serial_" + val);
           questionInput.onclick = stopAll;
           questionInput.onmousedown = stopAll;
           questionInput.onmouseup = stopAll;
@@ -1646,22 +1398,7 @@ try {
         questionInput.type = "text";
         questionInput.className = "sa-question-input";
         questionInput.placeholder = "Nhập câu hỏi...";
-        const qKey = "sa_question_serial_" + numOnly;
-        if (typeof chrome !== "undefined" && chrome?.storage?.local) {
-          chrome.storage.local.get([qKey], (res) => {
-            const qRaw = res?.[qKey];
-            const qText = (typeof qRaw === 'string') ? qRaw : (qRaw?.text || '');
-            if (qText && !questionInput.value) {
-              questionInput.value = qText;
-            }
-          });
-        }
-        questionInput.oninput = (e) => {
-          const textVal = e.target.value;
-          if (typeof chrome !== "undefined" && chrome?.storage?.local) {
-            chrome.storage.local.set({ [qKey]: { text: textVal, savedAt: Date.now() } });
-          }
-        };
+        self.utils.bindQuestionDraft(questionInput, "sa_question_serial_" + numOnly);
         questionInput.onclick = (e) => e.stopPropagation();
         questionInput.onmousedown = (e) => e.stopPropagation();
         questionInput.onkeydown = (e) => e.stopPropagation();
@@ -2380,13 +2117,32 @@ try {
         }
         if (event.data?.type === "SAPO_PAGES" && Array.isArray(event.data.page_ids) && event.data.page_ids.length > 0) {
           try {
+            if (!self.STATE._syncedPageIds) {
+              let restoredIds = [];
+              try {
+                restoredIds = JSON.parse(sessionStorage.getItem('sa_synced_page_ids') || '[]');
+              } catch(eParse) {}
+              self.STATE._syncedPageIds = new Set(Array.isArray(restoredIds) ? restoredIds : []);
+            }
+            let hasNewPage = false;
+            event.data.page_ids.forEach((pid) => {
+              const cleanPid = String(pid || '').trim();
+              if (cleanPid && !self.STATE._syncedPageIds.has(cleanPid)) {
+                self.STATE._syncedPageIds.add(cleanPid);
+                hasNewPage = true;
+              }
+            });
+            if (!hasNewPage) return;
+            const fullPageIds = Array.from(self.STATE._syncedPageIds);
+            try { sessionStorage.setItem('sa_synced_page_ids', JSON.stringify(fullPageIds)); } catch(eSess) {}
+
             if (typeof chrome !== "undefined" && chrome?.storage?.sync) {
               chrome.storage.sync.get({ gasBankingUrl: '' }, (res) => {
                 if (res.gasBankingUrl && res.gasBankingUrl.startsWith('https://')) {
                   fetch(res.gasBankingUrl, {
                     method: 'POST',
                     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                    body: JSON.stringify({ action: 'sync_pages', page_ids: event.data.page_ids }),
+                    body: JSON.stringify({ action: 'sync_pages', page_ids: fullPageIds }),
                     mode: 'no-cors'
                   }).catch(() => {});
                 }
