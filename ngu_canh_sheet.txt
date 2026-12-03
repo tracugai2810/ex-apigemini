@@ -6,7 +6,7 @@
  *   + Nhận danh sách khách gắn nhãn "Mobile" từ project BDSD.
  *   + Tự động tải tối đa 500 tin nhắn Sapo -> Lọc Số Seri (Regex) & 8 tin cuối.
  *   + Tự động gọi AI tóm tắt Hồ sơ ngữ cảnh (prompt 100% như Extension) -> Lưu Sheet.
- *   + Luận quẻ 2 bước (kinh-dich.md -> viet-lai.md) + 3 tầng Fallback như Extension.
+ *   + Nút DAMBC 1 chạm: ghép nguyên văn Quẻ + Câu hỏi + Hồ sơ -> Trả nút Copy để dán vào Gemini.
  *   + Lưu kết quả Copy tạm trong CacheService (RAM) & localStorage (không làm đầy Sheet).
  * -------------------------------------------------------------------
  */
@@ -53,35 +53,16 @@ const MOB_DEFAULT_SETTINGS = {
   luchaoUrl: 'https://dshc-luc-hao.vercel.app/',
   geminiApiKey: '',
   geminiModel: 'gemini-3.7-flash',
-  geminiBaseUrl: '',
   customGeminiModels: [],
   hiddenBuiltinModels: [],
   vilaoBaseUrl: 'https://api.vilao.ai/v1',
   vilaoApiKey: '',
   externalModels: [],
-  slotOtherModel: '',
-  slotRewriteModel: '',
-  slotProfileModel: '',
-  otherType: 'openai_compatible',
-  aiTemperature: '',
-  aiTopP: '',
-  customAiBaseUrl: 'https://api.vilao.ai/v1',
-  customAiApiKey: '',
-  customAiModel: '',
-  rewriteType: 'gemini',
-  rewriteBaseUrl: '',
-  rewriteApiKey: '',
-  rewriteModel: 'gemini-3.5-flash-lite',
-  rewriteGeminiModel: 'gemini-3.5-flash-lite',
-  rewriteGeminiApiKey: '',
-  rewriteTemperature: '',
-  rewriteTopP: '',
+  slotProfileModel: 'gem:gemini-3.5-flash-lite',
   profileType: 'gemini',
   profileBaseUrl: '',
   profileApiKey: '',
   profileModel: 'gemini-3.5-flash-lite',
-  profileGeminiModel: 'gemini-3.5-flash-lite',
-  profileGeminiApiKey: '',
   aiPoolMigrated: false,
   aiSettingsUpdatedAt: 0
 };
@@ -404,11 +385,8 @@ const MOB_BUILTIN_GEMINI_MODELS = [
 const MOB_SHARED_AI_KEYS = [
   'geminiApiKey', 'customGeminiModels', 'hiddenBuiltinModels',
   'vilaoBaseUrl', 'vilaoApiKey', 'externalModels',
-  'geminiModel', 'slotOtherModel', 'slotRewriteModel', 'slotProfileModel',
-  'otherType', 'customAiBaseUrl', 'customAiApiKey', 'customAiModel',
-  'rewriteType', 'rewriteBaseUrl', 'rewriteApiKey', 'rewriteModel', 'rewriteGeminiModel', 'rewriteGeminiApiKey',
-  'profileType', 'profileBaseUrl', 'profileApiKey', 'profileModel', 'profileGeminiModel', 'profileGeminiApiKey',
-  'aiTemperature', 'aiTopP', 'rewriteTemperature', 'rewriteTopP',
+  'geminiModel', 'slotProfileModel',
+  'profileType', 'profileBaseUrl', 'profileApiKey', 'profileModel',
   'aiPoolMigrated', 'aiSettingsUpdatedAt'
 ];
 
@@ -429,8 +407,6 @@ function hasMobAnyAiKey_(obj) {
   if (!obj) return false;
   if (String(obj.geminiApiKey || '').trim()) return true;
   if (String(obj.vilaoApiKey || '').trim()) return true;
-  if (String(obj.customAiApiKey || '').trim()) return true;
-  if (String(obj.rewriteApiKey || '').trim()) return true;
   if (String(obj.profileApiKey || '').trim()) return true;
   if (Array.isArray(obj.externalModels)) {
     for (let i = 0; i < obj.externalModels.length; i++) {
@@ -544,33 +520,21 @@ function normalizeAndMigrateMobileSettings_(raw) {
     return newId;
   }
 
-  const alreadyMigrated = Boolean(merged.aiPoolMigrated || (merged.slotOtherModel && merged.slotRewriteModel && merged.slotProfileModel));
-
-  if (alreadyMigrated || (Array.isArray(merged.externalModels) && merged.externalModels.length > 0)) {
-    const srcExts = Array.isArray(merged.externalModels) ? merged.externalModels : [];
-    for (let i = 0; i < srcExts.length; i++) {
-      const m = srcExts[i];
-      if (!m || !m.model) continue;
-      pushExt(m.id, m.model, m.label || m.model, m.baseUrl || vilaoBase, String(m.apiKey || '').trim(), true);
-    }
-  } else {
-    const hasCustomBase = Boolean(cleanMobBaseUrl_(merged.customAiBaseUrl));
-    if (merged.otherType !== 'gemini' && hasCustomBase && merged.customAiModel && (merged.customAiApiKey || isMobVilaoUrl_(merged.customAiBaseUrl))) {
-      pushExt('', merged.customAiModel, merged.customAiModel, merged.customAiBaseUrl, merged.customAiApiKey);
-    }
-    if (merged.rewriteType === 'openai_compatible' && merged.rewriteModel) {
-      pushExt('', merged.rewriteModel, merged.rewriteModel, merged.rewriteBaseUrl, merged.rewriteApiKey);
-    }
-    if (merged.profileType === 'openai_compatible' && merged.profileModel) {
-      pushExt('', merged.profileModel, merged.profileModel, merged.profileBaseUrl, merged.profileApiKey);
-    }
+  const srcExts = Array.isArray(merged.externalModels) ? merged.externalModels : [];
+  for (let i = 0; i < srcExts.length; i++) {
+    const m = srcExts[i];
+    if (!m || !m.model) continue;
+    pushExt(m.id, m.model, m.label || m.model, m.baseUrl || vilaoBase, String(m.apiKey || '').trim(), true);
+  }
+  if (merged.profileType === 'openai_compatible' && merged.profileModel) {
+    pushExt('', merged.profileModel, merged.profileModel, merged.profileBaseUrl, merged.profileApiKey);
   }
 
   for (let i = 0; i < extModels.length; i++) {
     delete extModels[i]._dedupe;
   }
 
-  const gemKey = String(merged.geminiApiKey || merged.rewriteGeminiApiKey || merged.profileGeminiApiKey || '').trim();
+  const gemKey = String(merged.geminiApiKey || '').trim();
   const gemModel = String(merged.geminiModel || 'gemini-3.7-flash').trim() || 'gemini-3.7-flash';
   ensureMobGeminiInList_(customGemini, hiddenBuiltin, gemModel);
 
@@ -604,34 +568,12 @@ function normalizeAndMigrateMobileSettings_(raw) {
     return false;
   }
 
-  let slotOther = String(merged.slotOtherModel || '').trim();
-  if (!isValidSlot(slotOther)) {
-    if (merged.otherType === 'gemini' && merged.customAiModel) {
-      ensureMobGeminiInList_(customGemini, hiddenBuiltin, merged.customAiModel);
-      slotOther = 'gem:' + merged.customAiModel;
-    } else {
-      const eid = findExtId(merged.customAiModel, merged.customAiBaseUrl);
-      slotOther = eid || (extModels.length > 0 ? extModels[0].id : ('gem:' + gemModel));
-    }
-  }
-
-  let slotRewrite = String(merged.slotRewriteModel || '').trim();
-  if (!isValidSlot(slotRewrite)) {
-    if (merged.rewriteType === 'openai_compatible' && merged.rewriteModel) {
-      slotRewrite = findExtId(merged.rewriteModel, merged.rewriteBaseUrl) || 'gem:gemini-3.5-flash-lite';
-    } else {
-      const rwM = String(merged.rewriteModel || merged.rewriteGeminiModel || 'gemini-3.5-flash-lite').trim() || 'gemini-3.5-flash-lite';
-      ensureMobGeminiInList_(customGemini, hiddenBuiltin, rwM);
-      slotRewrite = 'gem:' + rwM;
-    }
-  }
-
   let slotProfile = String(merged.slotProfileModel || '').trim();
   if (!isValidSlot(slotProfile)) {
     if (merged.profileType === 'openai_compatible' && merged.profileModel) {
       slotProfile = findExtId(merged.profileModel, merged.profileBaseUrl) || 'gem:gemini-3.5-flash-lite';
     } else {
-      const prM = String(merged.profileModel || merged.profileGeminiModel || 'gemini-3.5-flash-lite').trim() || 'gemini-3.5-flash-lite';
+      const prM = String(merged.profileModel || 'gemini-3.5-flash-lite').trim() || 'gemini-3.5-flash-lite';
       ensureMobGeminiInList_(customGemini, hiddenBuiltin, prM);
       slotProfile = 'gem:' + prM;
     }
@@ -645,39 +587,31 @@ function normalizeAndMigrateMobileSettings_(raw) {
     vilaoApiKey: vilaoKey,
     externalModels: extModels,
     geminiModel: gemModel,
-    slotOtherModel: slotOther,
-    slotRewriteModel: slotRewrite,
     slotProfileModel: slotProfile,
     aiSettingsUpdatedAt: Number(merged.aiSettingsUpdatedAt || 0)
   };
 
-  const otherFlat = resolveMobSlotToFlat_(state, slotOther);
-  const rwFlat = resolveMobSlotToFlat_(state, slotRewrite);
   const profFlat = resolveMobSlotToFlat_(state, slotProfile);
 
-  return Object.assign({}, merged, state, {
-    otherType: otherFlat.type,
-    customAiBaseUrl: otherFlat.type === 'openai_compatible' ? otherFlat.baseUrl : '',
-    customAiApiKey: otherFlat.type === 'openai_compatible' ? otherFlat.apiKey : '',
-    customAiModel: otherFlat.model,
-    rewriteType: rwFlat.type,
-    rewriteBaseUrl: rwFlat.baseUrl,
-    rewriteApiKey: rwFlat.type === 'openai_compatible' ? rwFlat.apiKey : '',
-    rewriteModel: rwFlat.model,
-    rewriteGeminiModel: rwFlat.type === 'gemini' ? rwFlat.model : '',
-    rewriteGeminiApiKey: '',
+  return {
+    bdsdUrl: String(merged.bdsdUrl || MOB_DEFAULT_SETTINGS.bdsdUrl).trim(),
+    selfUrl: String(merged.selfUrl || MOB_DEFAULT_SETTINGS.selfUrl).trim(),
+    luchaoUrl: String(merged.luchaoUrl || MOB_DEFAULT_SETTINGS.luchaoUrl).trim(),
+    geminiApiKey: state.geminiApiKey,
+    customGeminiModels: state.customGeminiModels,
+    hiddenBuiltinModels: state.hiddenBuiltinModels,
+    vilaoBaseUrl: state.vilaoBaseUrl,
+    vilaoApiKey: state.vilaoApiKey,
+    externalModels: state.externalModels,
+    geminiModel: state.geminiModel,
+    slotProfileModel: state.slotProfileModel,
     profileType: profFlat.type,
     profileBaseUrl: profFlat.baseUrl,
     profileApiKey: profFlat.type === 'openai_compatible' ? profFlat.apiKey : '',
     profileModel: profFlat.model,
-    profileGeminiModel: profFlat.type === 'gemini' ? profFlat.model : '',
-    profileGeminiApiKey: '',
-    aiTemperature: '',
-    aiTopP: '',
-    rewriteTemperature: '',
-    rewriteTopP: '',
-    aiPoolMigrated: true
-  });
+    aiPoolMigrated: true,
+    aiSettingsUpdatedAt: state.aiSettingsUpdatedAt
+  };
 }
 
 function extractSharedAiSettings_(fullSettings) {
@@ -1424,64 +1358,8 @@ function buildCustomerContextOnServer_(convId) {
 }
 
 // ===================================================================
-// 6. BỘ LÕI LUẬN QUẺ & VIẾT LẠI + 3 TẦNG FALLBACK (GIỐNG HỆT EXTENSION)
+// 6. BỘ LÕI GHÉP NỘI DUNG DAMBC & CACHE TẠM CHO MOBILE
 // ===================================================================
-function fetchTextWithCacheServer_(url, cacheKey) {
-  const cache = CacheService.getScriptCache();
-  try {
-    const cached = cache.get(cacheKey);
-    if (cached) return cached;
-  } catch (e) {}
-
-  try {
-    const res = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true });
-    if (res.getResponseCode() >= 200 && res.getResponseCode() < 300) {
-      const txt = res.getContentText() || '';
-      if (txt) {
-        // CacheService giới hạn ~100KB mỗi khóa; chỉ cache nếu an toàn < 90KB
-        if (txt.length < 90000) {
-          try { cache.put(cacheKey, txt, 21600); } catch (ePut) {}
-        }
-        return txt;
-      }
-    }
-  } catch (eFetch) {}
-  return '';
-}
-
-function buildHistoryContextFromSheet_(convId) {
-  try {
-    const res = readConvProfileFromSheet_(convId);
-    const items = (res.summaries || []).map(function(s) {
-      return {
-        text: String(typeof s === 'string' ? s : (s && s.text || '')).trim(),
-        time: (s && typeof s === 'object' && s.time) ? String(s.time) : ''
-      };
-    }).filter(function(x) { return x.text.length > 0; });
-
-    if (items.length === 1) {
-      const updatedAt = res.updatedAt || items[0].time || '';
-      const timeTag = updatedAt ? (' (cập nhật ' + updatedAt + ')') : '';
-      return '\n\n---\n[NGỮ CẢNH HỒ SƠ KHÁCH HÀNG & CÁC QUẺ ĐÃ LUẬN TRƯỚC ĐÓ' + timeTag + ' — Hãy tham khảo kỹ hoàn cảnh, diễn biến thực tế và các kết luận/ứng kỳ đã báo để luận giải sâu sát, nhất quán, không mâu thuẫn với các lần trước]:\n' + items[0].text + '\n';
-    }
-    if (items.length > 1) {
-      let ctx = '\n\n---\n[NGỮ CẢNH CÁC QUẺ ĐÃ LUẬN TRƯỚC ĐÓ CHO KHÁCH NÀY — Hãy tham khảo để luận nhất quán, không mâu thuẫn với các quẻ trước]:\n';
-      items.forEach(function(it, idx) {
-        const t = it.time ? (' (' + it.time + ')') : '';
-        ctx += '\nQuẻ trước #' + (idx + 1) + t + ': ' + it.text + '\n';
-      });
-      return ctx;
-    }
-  } catch (e) {}
-  return '';
-}
-
-function parseOptionalNumber_(val) {
-  if (val === '' || val === undefined || val === null) return null;
-  const num = parseFloat(val);
-  return isNaN(num) ? null : num;
-}
-
 const MOB_RUN_MAX_MS = 365000; // 6 phút 5 giây (khớp trần 6 phút của Google Apps Script)
 
 function getUtf8ByteLength_(str) {
@@ -1515,7 +1393,7 @@ function runMobileDivinationServer_(params) {
   const tz = String(params && params.tz || '+07:00').trim();
   const question = String(params && params.question || '').trim();
   const customerName = String(params && params.customerName || '').trim();
-  const triggerSource = String(params && params.triggerSource || 'luan');
+  const triggerSource = String(params && params.triggerSource || 'dambc');
 
   if (!convId || !serial) {
     throw new Error('Thiếu mã hội thoại hoặc số Seri để lập quẻ');
@@ -1526,18 +1404,8 @@ function runMobileDivinationServer_(params) {
   const resCacheKey = 'res_' + convId + '_' + triggerSource + '_' + serial;
   const ckptCacheKey = 'ckpt_' + convId + '_' + triggerSource + '_' + serial;
 
-  const existingRun = cache.get(runCacheKey);
-  if (existingRun) {
-    try {
-      const parsedRun = JSON.parse(existingRun);
-      if (parsedRun && parsedRun.startTime && (Date.now() - parsedRun.startTime < MOB_RUN_MAX_MS)) {
-        return { started: false, alreadyRunning: true, runningInfo: parsedRun };
-      }
-    } catch (e) {}
-  }
-
   const tStart = Date.now();
-  const logTag = '[' + (customerName || convId) + ' | ' + serial + ' | ' + (triggerSource === 'chu' ? 'Khác' : 'Gemini') + '] ';
+  const logTag = '[' + (customerName || convId) + ' | ' + serial + ' | DAMBC] ';
   try { cache.remove(ckptCacheKey); } catch (eClrCk) {}
 
   cache.put(runCacheKey, JSON.stringify({
@@ -1546,16 +1414,14 @@ function runMobileDivinationServer_(params) {
     customerName: customerName,
     serial: serial,
     stage: 'lapque'
-  }), 420);
+  }), 120);
 
-  let copyText = '';
   try {
     const settings = getMobileSettings_();
     let baseUrl = String(settings.luchaoUrl || 'https://dshc-luc-hao.vercel.app/').trim();
     if (!baseUrl.endsWith('/')) baseUrl += '/';
 
-    // 1. Gọi API Lập Quẻ
-    const tLq = Date.now();
+    // 1. Gọi API Lập Quẻ lấy copyText nguyên văn
     let apiUrl = baseUrl + 'api/lap-que?serial=' + encodeURIComponent(serial) + '&tz=' + encodeURIComponent(tz);
     if (dateObj && dateObj.year) {
       const p2 = function(n) { return String(n).padStart(2, '0'); };
@@ -1571,214 +1437,37 @@ function runMobileDivinationServer_(params) {
     if (!lapQueData.success || !lapQueData.copyText) {
       throw new Error(lapQueData.error || 'Không thể lập quẻ.');
     }
-    copyText = lapQueData.copyText;
 
-    // CHỐT DỌC ĐƯỜNG #1: Cất sẵn quẻ thô (nút cam) ngay sau khi lập quẻ xong, phòng chạm trần 6 phút ở Bước 1
-    putCacheJsonSafe_(cache, ckptCacheKey, {
+    // 2. Đọc Hồ sơ ngữ cảnh nguyên văn từ Google Sheet (không bọc thêm câu mở đầu)
+    const sheetRes = readConvProfileFromSheet_(convId);
+    const rawProfileText = (sheetRes && Array.isArray(sheetRes.summaries) ? sheetRes.summaries : [])
+      .map(function(s) { return String(typeof s === 'string' ? s : (s && s.text || '')).trim(); })
+      .filter(Boolean)
+      .join('\n\n');
+
+    // 3. Ghép nguyên văn giống PC: copyText + Câu hỏi + Hồ sơ
+    let fullPrompt = String(lapQueData.copyText);
+    if (question) {
+      fullPrompt += ' ' + question;
+    }
+    if (rawProfileText) {
+      fullPrompt += '\n---\n' + rawProfileText;
+    }
+
+    const resultObj = {
       success: true,
-      type: 'gemini',
-      content: copyText,
-      errorReason: 'Quá 6 phút ở Bước 1 — tự chuyển quẻ thô',
+      type: 'business',
+      content: fullPrompt,
+      model: 'DAMBC',
       triggerSource: triggerSource,
       serial: serial,
       convId: convId,
-      savedAt: Date.now(),
-      fromCheckpoint: true
-    }, 21600);
-    cache.put(runCacheKey, JSON.stringify({
-      startTime: tStart,
-      triggerSource: triggerSource,
-      customerName: customerName,
-      serial: serial,
-      stage: 'step1'
-    }), 420);
-    Logger.log('🔮 ' + logTag + 'Lập quẻ xong (' + ((Date.now() - tLq) / 1000).toFixed(1) + 's) — Bắt đầu Bước 1');
+      savedAt: Date.now()
+    };
 
-    // 2. Tải kinh-dich.md & đọc Hồ sơ ngữ cảnh trên Sheet
-    const mdContent = fetchTextWithCacheServer_(baseUrl + 'kinh-dich.md', 'CACHE_KINH_DICH_MD_V1');
-    const historyContext = buildHistoryContextFromSheet_(convId);
-
-    const systemPrompt = mdContent ? ('---\nKiến thức tham khảo:\n' + mdContent) : '';
-    const userPrompt = copyText + (question ? (' ' + question) : '') + historyContext;
-
-    const aiTemp = parseOptionalNumber_(settings.aiTemperature);
-    const aiTopP = parseOptionalNumber_(settings.aiTopP);
-    const rwTemp = parseOptionalNumber_(settings.rewriteTemperature);
-    const rwTopP = parseOptionalNumber_(settings.rewriteTopP);
-
-    try {
-      const tStep1 = Date.now();
-      let aiResult = '';
-      let usedModelName = '';
-
-      if (triggerSource === 'chu') {
-        if (settings.otherType === 'gemini') {
-          usedModelName = settings.customAiModel || settings.geminiModel || 'gemini-3.7-flash';
-          const payloadOther = {
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ parts: [{ text: userPrompt }] }]
-          };
-          const jsonOther = callGeminiRawServer_(usedModelName, settings.geminiApiKey, payloadOther);
-          aiResult = (jsonOther && jsonOther.candidates && jsonOther.candidates[0] && jsonOther.candidates[0].content && jsonOther.candidates[0].content.parts && jsonOther.candidates[0].content.parts[0] && jsonOther.candidates[0].content.parts[0].text || '').trim();
-        } else {
-          usedModelName = settings.customAiModel || 'Model Phụ';
-          aiResult = callOpenAICompatibleServer_(
-            settings.customAiBaseUrl,
-            settings.customAiModel,
-            settings.customAiApiKey,
-            userPrompt,
-            systemPrompt,
-            aiTemp,
-            aiTopP
-          );
-        }
-      } else {
-        usedModelName = settings.geminiModel || 'gemini-3.5-flash-lite';
-        if (settings.geminiBaseUrl && String(settings.geminiBaseUrl).trim()) {
-          aiResult = callOpenAICompatibleServer_(
-            settings.geminiBaseUrl,
-            usedModelName,
-            settings.geminiApiKey,
-            userPrompt,
-            systemPrompt,
-            aiTemp,
-            aiTopP
-          );
-        } else {
-          const payload = {
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ parts: [{ text: userPrompt }] }]
-          };
-          const genConfig = {};
-          if (aiTemp !== null) genConfig.temperature = aiTemp;
-          if (aiTopP !== null) genConfig.topP = aiTopP;
-          if (Object.keys(genConfig).length > 0) payload.generationConfig = genConfig;
-
-          const json = callGeminiRawServer_(usedModelName, settings.geminiApiKey, payload);
-          aiResult = (json && json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts && json.candidates[0].content.parts[0] && json.candidates[0].content.parts[0].text || '').trim();
-        }
-      }
-
-      if (!aiResult || aiResult.length <= 10) {
-        throw new Error('AI trả về kết quả rỗng');
-      }
-
-      // Cắt bỏ [TÓM_TẮT] nếu model lỡ tự viết thêm
-      aiResult = aiResult.replace(/(?:\n+[-—~*_]*)*\s*(?:\n+\s*(?:[#*`_~-]*\s*)?\[?\s*TÓM[_ ]TẮT(?:\s+QUẺ)?\s*\]?\s*[*`_~-]*\s*:?[\s\S]*)$/i, '').trim();
-      Logger.log('✅ ' + logTag + 'Bước 1 (' + usedModelName + ') xong trong ' + ((Date.now() - tStep1) / 1000).toFixed(1) + 's (' + aiResult.length + ' ký tự)');
-
-      // CHỐT DỌC ĐƯỜNG #2: Cất sẵn bài gốc Bước 1 (nút xanh lá) trước khi gọi Bước 2, phòng chạm trần 6 phút ở Bước 2
-      putCacheJsonSafe_(cache, ckptCacheKey, {
-        success: true,
-        type: 'claude',
-        content: aiResult,
-        model: usedModelName,
-        errorReason: 'Quá 6 phút ở Bước 2 — giữ bài luận gốc Bước 1',
-        triggerSource: triggerSource,
-        serial: serial,
-        convId: convId,
-        savedAt: Date.now(),
-        fromCheckpoint: true
-      }, 21600);
-      cache.put(runCacheKey, JSON.stringify({
-        startTime: tStart,
-        triggerSource: triggerSource,
-        customerName: customerName,
-        serial: serial,
-        stage: 'step2'
-      }), 420);
-
-      // BƯỚC 2: VIẾT LẠI THEO PHONG CÁCH THỰC TẾ (viet-lai.md)
-      const vietLaiPrompt = fetchTextWithCacheServer_(baseUrl + 'viet-lai.md', 'CACHE_VIET_LAI_MD_V1');
-      const rwModel = String(settings.rewriteModel || 'gemini-3.5-flash-lite').trim();
-      const rwKey = String(settings.rewriteApiKey || '').trim() || (settings.rewriteType === 'openai_compatible' ? '' : String(settings.geminiApiKey || '').trim());
-
-      let rewrittenResult = null;
-      if (vietLaiPrompt && rwKey) {
-        const tStep2 = Date.now();
-        try {
-          if (settings.rewriteType === 'openai_compatible' && settings.rewriteBaseUrl) {
-            const textRw = callOpenAICompatibleServer_(
-              settings.rewriteBaseUrl,
-              rwModel,
-              rwKey,
-              aiResult,
-              vietLaiPrompt,
-              rwTemp,
-              rwTopP
-            );
-            if (textRw && textRw.length > 20) rewrittenResult = textRw;
-          } else {
-            const rwPayload = {
-              systemInstruction: { parts: [{ text: vietLaiPrompt }] },
-              contents: [{ parts: [{ text: aiResult }] }]
-            };
-            const rwConfig = {};
-            if (rwTemp !== null) rwConfig.temperature = rwTemp;
-            if (rwTopP !== null) rwConfig.topP = rwTopP;
-            if (Object.keys(rwConfig).length > 0) rwPayload.generationConfig = rwConfig;
-
-            const rwJson = callGeminiRawServer_(rwModel, rwKey, rwPayload);
-            const textRw = (rwJson && rwJson.candidates && rwJson.candidates[0] && rwJson.candidates[0].content && rwJson.candidates[0].content.parts && rwJson.candidates[0].content.parts[0] && rwJson.candidates[0].content.parts[0].text || '').trim();
-            if (textRw && textRw.length > 20) rewrittenResult = textRw;
-          }
-          if (rewrittenResult) {
-            Logger.log('✅ ' + logTag + 'Bước 2 (' + rwModel + ') xong trong ' + ((Date.now() - tStep2) / 1000).toFixed(1) + 's (' + rewrittenResult.length + ' ký tự)');
-          } else {
-            Logger.log('⚠️ ' + logTag + 'Bước 2 trả về ngắn/rỗng sau ' + ((Date.now() - tStep2) / 1000).toFixed(1) + 's -> giữ bài Bước 1');
-          }
-        } catch (rwErr) {
-          Logger.log('⚠️ ' + logTag + 'Bước 2 lỗi sau ' + ((Date.now() - tStep2) / 1000).toFixed(1) + 's -> giữ bài Bước 1: ' + (rwErr && rwErr.message ? rwErr.message : rwErr));
-        }
-      }
-
-      let resultObj;
-      if (rewrittenResult) {
-        // Đã có bài viết lại Bước 2 -> chỉ lưu bài Bước 2 (bỏ bài gốc Bước 1 cho nhẹ kho 6h)
-        resultObj = {
-          success: true,
-          type: 'business',
-          content: rewrittenResult,
-          model: rwModel,
-          triggerSource: triggerSource,
-          serial: serial,
-          convId: convId,
-          savedAt: Date.now()
-        };
-      } else {
-        resultObj = {
-          success: true,
-          type: 'claude',
-          content: aiResult,
-          model: usedModelName,
-          triggerSource: triggerSource,
-          serial: serial,
-          convId: convId,
-          savedAt: Date.now()
-        };
-      }
-
-      const savedOk = putCacheJsonSafe_(cache, resCacheKey, resultObj, 21600);
-      try { cache.remove(ckptCacheKey); } catch (eRmCk) {}
-      Logger.log('💾 ' + logTag + 'Hoàn tất (' + resultObj.type + ') | Lưu kho 6h: ' + (savedOk ? 'OK' : 'FAIL') + ' | Tổng: ' + ((Date.now() - tStart) / 1000).toFixed(1) + 's');
-      return resultObj;
-    } catch (aiErr) {
-      // BƯỚC 1 LỖI SỚM -> FALLBACK QUẺ THÔ MÀU CAM (GEMINI)
-      Logger.log('⚠️ ' + logTag + 'Bước 1 lỗi sau ' + ((Date.now() - tStart) / 1000).toFixed(1) + 's -> fallback quẻ thô: ' + (aiErr && aiErr.message ? aiErr.message : aiErr));
-      const fallbackObj = {
-        success: true,
-        type: 'gemini',
-        content: copyText,
-        errorReason: aiErr && aiErr.message ? aiErr.message : '',
-        triggerSource: triggerSource,
-        serial: serial,
-        convId: convId,
-        savedAt: Date.now()
-      };
-      putCacheJsonSafe_(cache, resCacheKey, fallbackObj, 21600);
-      try { cache.remove(ckptCacheKey); } catch (eRmCk2) {}
-      return fallbackObj;
-    }
+    putCacheJsonSafe_(cache, resCacheKey, resultObj, 21600);
+    Logger.log('📋 ' + logTag + 'Lập quẻ & ghép hồ sơ xong trong ' + ((Date.now() - tStart) / 1000).toFixed(1) + 's (' + fullPrompt.length + ' ký tự)');
+    return resultObj;
   } finally {
     try { cache.remove(runCacheKey); } catch (eRmRun) {}
   }
@@ -1925,10 +1614,8 @@ function mobileGetDashboardState(serialByConvMap) {
       const resKeys = [];
       const ckptKeys = [];
       checkSerials.forEach(function(s) {
-        resKeys.push('res_' + cust.convId + '_luan_' + s);
-        resKeys.push('res_' + cust.convId + '_chu_' + s);
-        ckptKeys.push('ckpt_' + cust.convId + '_luan_' + s);
-        ckptKeys.push('ckpt_' + cust.convId + '_chu_' + s);
+        resKeys.push('res_' + cust.convId + '_dambc_' + s);
+        ckptKeys.push('ckpt_' + cust.convId + '_dambc_' + s);
       });
       try {
         const runHits = cache.getAll(runKeys);
@@ -2370,12 +2057,12 @@ function getMobileWebHtml_(initialStateJson) {
 '      background: rgba(11, 17, 32, 0.96); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);',
 '      border-top: 1px solid var(--border-subtle); padding: 8px 12px calc(8px + env(safe-area-inset-bottom));',
 '    }',
-'    .dock-inner { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }',
+'    .dock-inner { width: 100%; display: grid; grid-template-columns: 1fr; gap: 8px; }',
 '    .btn-ai {',
 '      height: 48px; border-radius: 12px; border: none;',
-'      background: var(--emerald); color: #fff; font-size: 15.5px; font-weight: 700;',
+'      background: linear-gradient(135deg, #0d9488, #059669); color: #fff; font-size: 16px; font-weight: 700; letter-spacing: 0.3px;',
 '      cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;',
-'      box-shadow: 0 3px 10px rgba(5, 150, 105, 0.3); transition: all 0.15s ease;',
+'      box-shadow: 0 3px 12px rgba(13, 148, 136, 0.38); transition: all 0.15s ease;',
 '    }',
 '    .btn-ai:active { transform: scale(0.98); }',
 '    .btn-ai.locked { opacity: 0.48; filter: grayscale(0.25); }',
@@ -2530,7 +2217,7 @@ function getMobileWebHtml_(initialStateJson) {
 '        </div>',
 '        <div class="ctx-row">',
 '          <button type="button" class="btn-ctx-main" id="btnCtxMain">📋 Hồ sơ</button>',
-'          <button type="button" class="btn-ctx-reset" id="btnCtxReset" title="Xóa ngữ cảnh cũ (hoặc bỏ qua lấy HS) & mở khóa Gemini/Khác" aria-label="Xóa ngữ cảnh cũ">🔄</button>',
+'          <button type="button" class="btn-ctx-reset" id="btnCtxReset" title="Xóa ngữ cảnh cũ (hoặc bỏ qua lấy HS) & mở khóa DAMBC" aria-label="Xóa ngữ cảnh cũ">🔄</button>',
 '        </div>',
 '        <div class="ctx-subnote" id="ctxSubnote"></div>',
 '      </section>',
@@ -2574,11 +2261,10 @@ function getMobileWebHtml_(initialStateJson) {
 '      </div>',
 '    </main>',
 '',
-'    <!-- TẦNG 4: DOCK 2 NÚT LUẬN QUẺ -->',
+'    <!-- TẦNG 4: DOCK NÚT DAMBC -->',
 '    <div class="bottom-dock" id="bottomDock" style="display:none;">',
 '      <div class="dock-inner">',
-'        <button type="button" class="btn-ai" id="btnGemini">Gemini</button>',
-'        <button type="button" class="btn-ai" id="btnKhac">Khác</button>',
+'        <button type="button" class="btn-ai" id="btnDambc">DAMBC</button>',
 '      </div>',
 '    </div>',
 '  </div>',
@@ -2692,20 +2378,9 @@ function getMobileWebHtml_(initialStateJson) {
 '        <div class="settings-box">',
 '          <div class="settings-box-title">Chọn Model sử dụng</div>',
 '          <div class="field-group">',
-'            <label for="setGeminiModelSelect">Nút Gemini (Luận quẻ chính)</label>',
-'            <select class="form-select" id="setGeminiModelSelect"></select>',
-'          </div>',
-'          <div class="field-group">',
-'            <label for="setSlotOtherSelect">Nút "Khác" (Luận quẻ phụ)</label>',
-'            <select class="form-select" id="setSlotOtherSelect"></select>',
-'          </div>',
-'          <div class="field-group">',
-'            <label for="setSlotRewriteSelect">AI Viết Lại (Bước 2 — viet-lai.md)</label>',
-'            <select class="form-select" id="setSlotRewriteSelect"></select>',
-'          </div>',
-'          <div class="field-group">',
-'            <label for="setSlotProfileSelect">AI Tổng hợp Hồ sơ (Nút Hồ sơ)</label>',
+'            <label for="setSlotProfileSelect">AI Tổng hợp Hồ sơ (Nút 📋 Hồ sơ)</label>',
 '            <select class="form-select" id="setSlotProfileSelect"></select>',
+'            <div class="hint-sm" style="margin-top:4px;color:var(--text-muted);">Hỗ trợ cả Google Gemini lẫn Vilao / API ngoài (đồng bộ 2 chiều với PC).</div>',
 '          </div>',
 '        </div>',
 '',
@@ -3416,7 +3091,7 @@ function getMobileWebHtml_(initialStateJson) {
 '        ctxBtn.classList.add("warn");',
 '        ctxBtn.textContent = "⚠️ Lỗi HS";',
 '        subnote.classList.add("err");',
-'        subnote.textContent = "Lỗi lấy HS (" + (cust.ctxError || "mạng") + "). Bấm để thử lại hoặc bấm Gemini/Khác để luận luôn.";',
+'        subnote.textContent = "Lỗi lấy HS (" + (cust.ctxError || "mạng") + "). Bấm để thử lại hoặc bấm DAMBC để luận luôn.";',
 '      } else if (cust.ctxType === "new_customer") {',
 '        ctxBtn.classList.add("new");',
 '        ctxBtn.textContent = "✅ Khách mới";',
@@ -3434,27 +3109,26 @@ function getMobileWebHtml_(initialStateJson) {
 '        } else {',
 '          ctxBtn.classList.add("ready");',
 '          ctxBtn.textContent = "📋 Copy HS" + metaStr;',
-'          subnote.textContent = (wc > 0 ? (wc + " từ — ") : "") + "Cập nhật: " + (cust.ctxTime || shortT || "mới nhất") + " — Bấm để Copy Hồ sơ ngữ cảnh. Gemini/Khác đã mở khóa!";',
+'          subnote.textContent = (wc > 0 ? (wc + " từ — ") : "") + "Cập nhật: " + (cust.ctxTime || shortT || "mới nhất") + " — Bấm để Copy Hồ sơ ngữ cảnh. DAMBC đã mở khóa!";',
 '        }',
 '      } else if (cust.ctxType === "cleared") {',
 '        ctxBtn.textContent = "📋 Hồ sơ";',
-'        subnote.textContent = "🔄 Đã xóa ngữ cảnh trên Sheet & mở khóa Gemini/Khác để luận mới!";',
+'        subnote.textContent = "🔄 Đã xóa ngữ cảnh trên Sheet & mở khóa DAMBC để luận mới!";',
 '      } else {',
 '        ctxBtn.textContent = "📋 Hồ sơ";',
 '        subnote.textContent = cust.unlocked',
-'          ? "Gemini/Khác đã mở khóa. Bấm 📋 Hồ sơ nếu muốn quét lại ngữ cảnh."',
+'          ? "DAMBC đã mở khóa. Bấm 📋 Hồ sơ nếu muốn quét lại ngữ cảnh."',
 '          : "Bấm 📋 Hồ sơ để quét lịch sử & tổng hợp AI (hoặc 🔄 để bỏ qua HS).";',
 '      }',
 '',
 '      var serial = getCustomerSerials(cust);',
 '      var unlocked = !!cust.unlocked && !isBusyCtx;',
-'      renderSingleAiButton($("btnGemini"), cust, serial, "luan", "Gemini", unlocked);',
-'      renderSingleAiButton($("btnKhac"), cust, serial, "chu", "Khác", unlocked);',
+'      renderSingleAiButton($("btnDambc"), cust, serial, "dambc", "DAMBC", unlocked);',
 '    }',
 '',
 '    function renderSingleAiButton(btn, cust, serial, triggerSource, defaultLabel, unlocked) {',
+'      if (!btn) return;',
 '      var convId = cust.convId;',
-'      var otherSource = triggerSource === "luan" ? "chu" : "luan";',
 '      var run = serial ? getActiveRun(convId, serial) : null;',
 '      var saved = serial ? getSavedResult(convId, triggerSource, serial) : null;',
 '',
@@ -3465,7 +3139,7 @@ function getMobileWebHtml_(initialStateJson) {
 '        btn.textContent = defaultLabel;',
 '        btn.classList.add("locked");',
 '        btn.onclick = function() {',
-'          showToast("🔒 Hãy đợi hoặc bấm 📋 lấy Hồ sơ trước khi luận!", "warning");',
+'          showToast("🔒 Hãy đợi hoặc bấm 📋 lấy Hồ sơ trước khi bấm DAMBC!", "warning");',
 '          var ctxEl = $("btnCtxMain");',
 '          ctxEl.classList.add("ctx-pulse");',
 '          setTimeout(function() { ctxEl.classList.remove("ctx-pulse"); }, 1500);',
@@ -3474,24 +3148,14 @@ function getMobileWebHtml_(initialStateJson) {
 '      }',
 '',
 '      if (run) {',
-'        if (run.triggerSource === triggerSource) {',
-'          btn.textContent = "⌛...";',
-'          btn.disabled = true;',
-'          return;',
-'        } else {',
-'          // Khóa tương hỗ nút còn lại kể cả khi đang là nút Copy',
-'          btn.textContent = saved ? "Copy" : defaultLabel;',
-'          if (saved) {',
-'            btn.classList.add(saved.type === "business" ? "copy-business" : (saved.type === "claude" ? "copy-claude" : "copy-gemini"));',
-'          }',
-'          btn.disabled = true;',
-'          return;',
-'        }',
+'        btn.textContent = "⌛...";',
+'        btn.disabled = true;',
+'        return;',
 '      }',
 '',
 '      if (saved && saved.content) {',
 '        btn.textContent = "Copy";',
-'        btn.classList.add(saved.type === "business" ? "copy-business" : (saved.type === "claude" ? "copy-claude" : "copy-gemini"));',
+'        btn.classList.add("copy-business");',
 '        btn.onclick = function() {',
 '          handleCopyResult(convId, triggerSource, serial, saved);',
 '        };',
@@ -3527,12 +3191,7 @@ function getMobileWebHtml_(initialStateJson) {
 '    async function handleCopyResult(convId, triggerSource, serial, saved) {',
 '      var ok = await copyTextSafe(saved.content);',
 '      if (ok) {',
-'        var msg = saved.type === "business"',
-'          ? "📋 Đã copy bài viết lại (" + (saved.model || "AI") + ")"',
-'          : (saved.type === "claude"',
-'            ? "📋 Đã copy bài luận gốc (" + (saved.model || "AI") + ")"',
-'            : "📋 Đã copy nội dung quẻ thô");',
-'        showToast(msg, "success");',
+'        showToast("📋 Đã copy Quẻ + Câu hỏi + Hồ sơ — dán vào Gemini nhé!", "success");',
 '        removeResultLocal(convId, triggerSource, serial);',
 '        runGas("mobileClearResultCache", convId, triggerSource, serial).catch(function() {});',
 '        var cust = getActiveCustomer();',
@@ -3588,7 +3247,7 @@ function getMobileWebHtml_(initialStateJson) {
 '      syncContextAndAiButtons(cust);',
 '      renderCustomerStrip();',
 '      ensurePolling();',
-'      showToast("⌛ [" + cust.customerName + "] Đang gọi AI luận quẻ...", "info");',
+'      showToast("⌛ [" + cust.customerName + "] Đang lập quẻ & ghép hồ sơ...", "info");',
 '',
 '      runGas("mobileRunDivination", {',
 '        convId: convId,',
@@ -3600,7 +3259,7 @@ function getMobileWebHtml_(initialStateJson) {
 '        triggerSource: triggerSource',
 '      }).then(function(res) {',
 '        if (res && res.alreadyRunning) {',
-'          showToast("⏳ Server đang luận quẻ này rồi, vui lòng đợi...", "warning");',
+'          showToast("⏳ Server đang xử lý quẻ này, vui lòng đợi...", "warning");',
 '          return;',
 '        }',
 '        var curRunOk = getActiveRun(convId, serial);',
@@ -3609,8 +3268,7 @@ function getMobileWebHtml_(initialStateJson) {
 '        }',
 '        if (res && res.success && res.content) {',
 '          saveResultLocal(convId, triggerSource, serial, res);',
-'          var doneMsg = res.type === "business" ? "✅ Đã luận & viết lại xong!" : (res.type === "claude" ? "✅ Đã có bài luận Bước 1 (Fallback)!" : "⚠️ AI lỗi, đã lấy quẻ thô (Màu cam)!");',
-'          showToast(doneMsg, res.type === "gemini" ? "warning" : "success");',
+'          showToast("✅ Đã ghép Quẻ + Câu hỏi + Hồ sơ! Bấm Copy để dán sang Gemini.", "success");',
 '        } else {',
 '          showToast("❌ Lỗi: " + (res && res.error ? res.error : "Không lập được quẻ"), "error", 4800);',
 '        }',
@@ -3794,7 +3452,7 @@ function getMobileWebHtml_(initialStateJson) {
 '          renderAll();',
 '          if (res.customer.ctxStatus === "done") {',
 '            if (res.customer.ctxType === "new_customer") {',
-'              showToast("✅ Khách mới — đã mở khóa Gemini/Khác!", "success");',
+'              showToast("✅ Khách mới — đã mở khóa DAMBC!", "success");',
 '            } else {',
 '              var wcDone = (typeof res.customer.ctxWords === "number" && res.customer.ctxWords > 0) ? res.customer.ctxWords : (res.profileText ? countWords(res.profileText) : 0);',
 '              if (res.customer.ctxTruncated) {',
@@ -3804,7 +3462,7 @@ function getMobileWebHtml_(initialStateJson) {
 '              }',
 '            }',
 '          } else if (res.customer.ctxStatus === "error") {',
-'            showToast("⚠️ Tạo HS lỗi (" + res.customer.ctxError + "), đã mở khóa Gemini/Khác.", "warning");',
+'            showToast("⚠️ Tạo HS lỗi (" + res.customer.ctxError + "), đã mở khóa DAMBC.", "warning");',
 '          }',
 '        }',
 '      }).catch(function(err) {',
@@ -3835,7 +3493,7 @@ function getMobileWebHtml_(initialStateJson) {
 '          if (idx >= 0) state.customers[idx] = res.customer;',
 '        }',
 '        renderAll();',
-'        showToast("🔄 Đã xóa ngữ cảnh trên Sheet & mở khóa Gemini/Khác để luận mới!", "success");',
+'        showToast("🔄 Đã xóa ngữ cảnh trên Sheet & mở khóa DAMBC để luận mới!", "success");',
 '      }).catch(function(err) {',
 '        delete state.ctxResetting[cid];',
 '        renderAll();',
@@ -3951,7 +3609,7 @@ function getMobileWebHtml_(initialStateJson) {
 '      $("questionInput").focus();',
 '    };',
 '',
-'    // Settings Modal (Kho Model chung & 4 Slot chon nhanh)',
+'    // Settings Modal (Kho Model chung & Slot Hồ sơ)',
 '    var MOB_BUILTIN_MODELS = [',
 '      { value: "gemini-3.7-flash", label: "Gemini 3.7 Flash — Mới nhất" },',
 '      { value: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite — 500 lượt/ngày" },',
@@ -3965,8 +3623,7 @@ function getMobileWebHtml_(initialStateJson) {
 '    var mobAiState = {',
 '      geminiApiKey: "", customGeminiModels: [], hiddenBuiltinModels: [],',
 '      vilaoBaseUrl: "https://api.vilao.ai/v1", vilaoApiKey: "", externalModels: [],',
-'      geminiModel: "gemini-3.7-flash", slotOtherModel: "gem:gemini-3.7-flash",',
-'      slotRewriteModel: "gem:gemini-3.5-flash-lite", slotProfileModel: "gem:gemini-3.5-flash-lite"',
+'      geminiModel: "gemini-3.7-flash", slotProfileModel: "gem:gemini-3.5-flash-lite"',
 '    };',
 '',
 '    function getMobVisibleGemini() {',
@@ -4031,8 +3688,6 @@ function getMobileWebHtml_(initialStateJson) {
 '          }',
 '          var rem = getMobVisibleGemini(); var fb = rem[0].value;',
 '          if (mobAiState.geminiModel === m.value) mobAiState.geminiModel = fb;',
-'          if (mobAiState.slotOtherModel === "gem:" + m.value) mobAiState.slotOtherModel = "gem:" + fb;',
-'          if (mobAiState.slotRewriteModel === "gem:" + m.value) mobAiState.slotRewriteModel = "gem:" + fb;',
 '          if (mobAiState.slotProfileModel === "gem:" + m.value) mobAiState.slotProfileModel = "gem:" + fb;',
 '          renderMobVaultAndSelects();',
 '        };',
@@ -4065,9 +3720,6 @@ function getMobileWebHtml_(initialStateJson) {
 '        del.setAttribute("aria-label", "Xóa " + m.model);',
 '        del.onclick = function() {',
 '          mobAiState.externalModels = mobAiState.externalModels.filter(function(x) { return x.id !== m.id; });',
-'          var fb = mobAiState.externalModels.length > 0 ? mobAiState.externalModels[0].id : ("gem:" + (mobAiState.geminiModel || "gemini-3.5-flash-lite"));',
-'          if (mobAiState.slotOtherModel === m.id) mobAiState.slotOtherModel = fb;',
-'          if (mobAiState.slotRewriteModel === m.id) mobAiState.slotRewriteModel = "gem:gemini-3.5-flash-lite";',
 '          if (mobAiState.slotProfileModel === m.id) mobAiState.slotProfileModel = "gem:gemini-3.5-flash-lite";',
 '          renderMobVaultAndSelects();',
 '        };',
@@ -4145,20 +3797,10 @@ function getMobileWebHtml_(initialStateJson) {
 '      updateMobVaultBadges();',
 '      renderMobGeminiChips();',
 '      renderMobExtList();',
-'      var gSel = $("setGeminiModelSelect");',
-'      if (gSel) {',
-'        gSel.innerHTML = "";',
-'        var vis = getMobVisibleGemini();',
-'        vis.forEach(function(m) {',
-'          var o = document.createElement("option"); o.value = m.value; o.textContent = m.label || m.value; gSel.appendChild(o);',
-'        });',
-'        var hasG = vis.some(function(m) { return m.value === mobAiState.geminiModel; });',
-'        gSel.value = hasG ? mobAiState.geminiModel : (vis[0] ? vis[0].value : "gemini-3.7-flash");',
-'        mobAiState.geminiModel = gSel.value;',
+'      var vis = getMobVisibleGemini();',
+'      if (vis.length > 0 && !vis.some(function(m) { return m.value === mobAiState.geminiModel; })) {',
+'        mobAiState.geminiModel = vis[0].value;',
 '      }',
-'      var fbGem = "gem:" + (mobAiState.geminiModel || "gemini-3.5-flash-lite");',
-'      mobAiState.slotOtherModel = fillMobUnifiedSelect($("setSlotOtherSelect"), mobAiState.slotOtherModel, fbGem);',
-'      mobAiState.slotRewriteModel = fillMobUnifiedSelect($("setSlotRewriteSelect"), mobAiState.slotRewriteModel, "gem:gemini-3.5-flash-lite");',
 '      mobAiState.slotProfileModel = fillMobUnifiedSelect($("setSlotProfileSelect"), mobAiState.slotProfileModel, "gem:gemini-3.5-flash-lite");',
 '    }',
 '',
@@ -4180,8 +3822,6 @@ function getMobileWebHtml_(initialStateJson) {
 '        vilaoApiKey: s.vilaoApiKey || "",',
 '        externalModels: Array.isArray(s.externalModels) ? s.externalModels.map(function(x) { return Object.assign({}, x); }) : [],',
 '        geminiModel: s.geminiModel || "gemini-3.7-flash",',
-'        slotOtherModel: s.slotOtherModel || ("gem:" + (s.geminiModel || "gemini-3.7-flash")),',
-'        slotRewriteModel: s.slotRewriteModel || "gem:gemini-3.5-flash-lite",',
 '        slotProfileModel: s.slotProfileModel || "gem:gemini-3.5-flash-lite"',
 '      };',
 '',
@@ -4216,9 +3856,6 @@ function getMobileWebHtml_(initialStateJson) {
 '    });',
 '    $("setGeminiApiKey").oninput = updateMobVaultBadges;',
 '    $("setVilaoApiKey").oninput = updateMobVaultBadges;',
-'    $("setGeminiModelSelect").onchange = function() { mobAiState.geminiModel = $("setGeminiModelSelect").value; };',
-'    $("setSlotOtherSelect").onchange = function() { mobAiState.slotOtherModel = $("setSlotOtherSelect").value; };',
-'    $("setSlotRewriteSelect").onchange = function() { mobAiState.slotRewriteModel = $("setSlotRewriteSelect").value; };',
 '    $("setSlotProfileSelect").onchange = function() { mobAiState.slotProfileModel = $("setSlotProfileSelect").value; };',
 '',
 '    $("btnMobAddGem").onclick = function() {',
@@ -4277,9 +3914,7 @@ function getMobileWebHtml_(initialStateJson) {
 '        vilaoBaseUrl: ($("setVilaoBaseUrl").value || "https://api.vilao.ai/v1").trim(),',
 '        vilaoApiKey: ($("setVilaoApiKey").value || "").trim(),',
 '        externalModels: mobAiState.externalModels,',
-'        geminiModel: $("setGeminiModelSelect").value || "gemini-3.7-flash",',
-'        slotOtherModel: $("setSlotOtherSelect").value || "",',
-'        slotRewriteModel: $("setSlotRewriteSelect").value || "",',
+'        geminiModel: mobAiState.geminiModel || "gemini-3.7-flash",',
 '        slotProfileModel: $("setSlotProfileSelect").value || ""',
 '      };',
 '      $("btnSaveSettings").textContent = "⏳ Đang lưu...";',

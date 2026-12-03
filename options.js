@@ -13,9 +13,13 @@ const BUILTIN_MODELS = [
 
 const DEFAULT_VILAO_URL = 'https://api.vilao.ai/v1';
 
+const LEGACY_GEM_URL = 'https://gemini.google.com/gem/4368ce08961a';
+
 const PC_DEFAULTS = {
-  geminiUrl:       'https://gemini.google.com/gem/4368ce08961a',
-  geminiWidth:     950,
+  geminiUrl:       'https://gemini.google.com/app',
+  dambcStep2Cmd:   '@vietlai',
+  dambcUrlMigrated: false,
+  geminiWidth:     520,
   geminiHeight:    700,
   claudeUrl:       'https://claude.ai/project/019e2adc-2890-7738-9366-85a2977bf2f4',
   claudeWidth:     950,
@@ -35,55 +39,36 @@ const AI_DEFAULTS = {
   vilaoApiKey: '',
   externalModels: [],
   geminiModel: 'gemini-3.7-flash',
-  slotOtherModel: '',
-  slotRewriteModel: '',
-  slotProfileModel: '',
-  aiPoolMigrated: false,
-  aiSettingsUpdatedAt: 0,
-  // Legacy keys để auto-migration không mất dữ liệu cũ
-  geminiCustomModel: '',
-  customAiBaseUrl: '',
-  customAiApiKey: '',
-  customAiModel: '',
-  customAiProfiles: [],
-  customAiSelectedProfileId: '',
-  glmApiKey: '',
-  glmModel: '',
-  queProvider: 'gemini',
-  otherType: 'openai_compatible',
-  rewriteType: '',
-  rewriteBaseUrl: '',
-  rewriteApiKey: '',
-  rewriteModel: '',
-  rewriteGeminiApiKey: '',
-  rewriteGeminiModel: '',
-  customRewriteGeminiModels: [],
-  hiddenRewriteBuiltinModels: [],
-  profileType: '',
+  slotProfileModel: 'gem:gemini-3.5-flash-lite',
+  profileType: 'gemini',
   profileBaseUrl: '',
   profileApiKey: '',
-  profileModel: '',
-  profileGeminiApiKey: '',
-  profileGeminiModel: '',
-  customProfileGeminiModels: [],
-  hiddenProfileBuiltinModels: [],
-  aiTemperature: '',
-  aiTopP: '',
-  rewriteTemperature: '',
-  rewriteTopP: ''
+  profileModel: 'gemini-3.5-flash-lite',
+  aiPoolMigrated: false,
+  aiSettingsUpdatedAt: 0
 };
+
+const LEGACY_UNUSED_SYNC_KEYS = [
+  'slotOtherModel', 'slotRewriteModel', 'otherType',
+  'customAiBaseUrl', 'customAiApiKey', 'customAiModel',
+  'customAiProfiles', 'customAiSelectedProfileId',
+  'glmApiKey', 'glmModel', 'queProvider', 'geminiCustomModel',
+  'rewriteType', 'rewriteBaseUrl', 'rewriteApiKey', 'rewriteModel',
+  'rewriteGeminiModel', 'rewriteGeminiApiKey',
+  'customRewriteGeminiModels', 'hiddenRewriteBuiltinModels',
+  'profileGeminiModel', 'profileGeminiApiKey',
+  'customProfileGeminiModels', 'hiddenProfileBuiltinModels',
+  'aiTemperature', 'aiTopP', 'rewriteTemperature', 'rewriteTopP'
+];
 
 const STORAGE_DEFAULTS = Object.assign({}, PC_DEFAULTS, AI_DEFAULTS);
 
 const SHARED_AI_KEYS = [
   'geminiApiKey', 'customGeminiModels', 'hiddenBuiltinModels',
   'vilaoBaseUrl', 'vilaoApiKey', 'externalModels',
-  'geminiModel', 'slotOtherModel', 'slotRewriteModel', 'slotProfileModel',
-  'otherType', 'customAiBaseUrl', 'customAiApiKey', 'customAiModel',
-  'rewriteType', 'rewriteBaseUrl', 'rewriteApiKey', 'rewriteModel', 'rewriteGeminiModel', 'rewriteGeminiApiKey',
-  'profileType', 'profileBaseUrl', 'profileApiKey', 'profileModel', 'profileGeminiModel', 'profileGeminiApiKey',
-  'aiTemperature', 'aiTopP', 'rewriteTemperature', 'rewriteTopP',
-  'queProvider', 'geminiCustomModel', 'aiPoolMigrated', 'aiSettingsUpdatedAt'
+  'geminiModel', 'slotProfileModel',
+  'profileType', 'profileBaseUrl', 'profileApiKey', 'profileModel',
+  'aiPoolMigrated', 'aiSettingsUpdatedAt'
 ];
 
 let aiState = {
@@ -94,8 +79,6 @@ let aiState = {
   vilaoApiKey: '',
   externalModels: [],
   geminiModel: 'gemini-3.7-flash',
-  slotOtherModel: 'gem:gemini-3.7-flash',
-  slotRewriteModel: 'gem:gemini-3.5-flash-lite',
   slotProfileModel: 'gem:gemini-3.5-flash-lite',
   aiSettingsUpdatedAt: 0
 };
@@ -103,9 +86,9 @@ let aiState = {
 const els = {};
 [
   'geminiApiKey', 'vilaoBaseUrl', 'vilaoApiKey',
-  'geminiModel', 'slotOtherModel', 'slotRewriteModel', 'slotProfileModel',
+  'geminiModel', 'slotProfileModel',
   'syncSheetUrl', 'gasBankingUrl', 'luchaoUrl',
-  'geminiUrl', 'geminiWidth', 'geminiHeight',
+  'geminiUrl', 'dambcStep2Cmd', 'geminiWidth', 'geminiHeight',
   'claudeUrl', 'claudeWidth', 'claudeHeight',
   'businessWidth', 'businessHeight'
 ].forEach(id => { els[id] = document.getElementById(id); });
@@ -164,7 +147,6 @@ function hasAnyKey(obj) {
   if (!obj) return false;
   if (String(obj.geminiApiKey || '').trim()) return true;
   if (String(obj.vilaoApiKey || '').trim()) return true;
-  if (String(obj.customAiApiKey || '').trim()) return true;
   if (Array.isArray(obj.externalModels) && obj.externalModels.some(m => m && String(m.apiKey || '').trim())) {
     return true;
   }
@@ -172,7 +154,7 @@ function hasAnyKey(obj) {
 }
 
 // ==================================================
-// === Auto-Migration & Dual-Write Flat Compilation ===
+// === Chuẩn hóa & Đóng gói cấu hình Kho AI dùng chung ===
 // ==================================================
 
 function getVisibleGeminiModelsFrom(state) {
@@ -195,20 +177,16 @@ function ensureGeminiInList(state, modelCode) {
 
 function migrateLegacyAiSettings(raw) {
   const state = {
-    geminiApiKey: String(raw.geminiApiKey || raw.rewriteGeminiApiKey || raw.profileGeminiApiKey || '').trim(),
+    geminiApiKey: String(raw.geminiApiKey || '').trim(),
     customGeminiModels: [],
     hiddenBuiltinModels: Array.isArray(raw.hiddenBuiltinModels) ? [...raw.hiddenBuiltinModels] : [],
     vilaoBaseUrl: cleanBaseUrl(raw.vilaoBaseUrl) || DEFAULT_VILAO_URL,
     vilaoApiKey: String(raw.vilaoApiKey || '').trim(),
     externalModels: [],
     geminiModel: 'gemini-3.7-flash',
-    slotOtherModel: '',
-    slotRewriteModel: '',
     slotProfileModel: '',
     aiSettingsUpdatedAt: Number(raw.aiSettingsUpdatedAt || 0)
   };
-
-  const alreadyMigrated = Boolean(raw.aiPoolMigrated || (raw.slotOtherModel && raw.slotRewriteModel && raw.slotProfileModel));
 
   // 1. Gom danh sách custom Gemini models
   const addGemCustom = (item) => {
@@ -227,13 +205,8 @@ function migrateLegacyAiSettings(raw) {
     }
   };
   (Array.isArray(raw.customGeminiModels) ? raw.customGeminiModels : []).forEach(addGemCustom);
-  if (!alreadyMigrated) {
-    (Array.isArray(raw.customRewriteGeminiModels) ? raw.customRewriteGeminiModels : []).forEach(addGemCustom);
-    (Array.isArray(raw.customProfileGeminiModels) ? raw.customProfileGeminiModels : []).forEach(addGemCustom);
-  }
 
-  // 2. Nạp externalModels đã có (nếu đã migrate) hoặc migrate từ cấu trúc cũ
-  const seenExtKeys = new Set();
+  // 2. Nạp danh sách externalModels (Vilao / OpenAI-compatible)
   const pushExtModel = ({ id, model, label, baseUrl, apiKey, isFromExtList = false }) => {
     const cleanMod = String(model || '').trim();
     const cleanUrl = cleanBaseUrl(baseUrl);
@@ -269,95 +242,34 @@ function migrateLegacyAiSettings(raw) {
       entry.apiKey = cleanKey;
     }
     state.externalModels.push(entry);
-    seenExtKeys.add(dedupeKey);
     return newId;
   };
 
-  if (alreadyMigrated || (Array.isArray(raw.externalModels) && raw.externalModels.length > 0)) {
-    (Array.isArray(raw.externalModels) ? raw.externalModels : []).forEach(m => {
-      if (!m || !m.model) return;
-      pushExtModel({
-        id: m.id,
-        model: m.model,
-        label: m.label || m.model,
-        baseUrl: m.baseUrl || state.vilaoBaseUrl,
-        apiKey: String(m.apiKey || '').trim(),
-        isFromExtList: true
-      });
+  (Array.isArray(raw.externalModels) ? raw.externalModels : []).forEach(m => {
+    if (!m || !m.model) return;
+    pushExtModel({
+      id: m.id,
+      model: m.model,
+      label: m.label || m.model,
+      baseUrl: m.baseUrl || state.vilaoBaseUrl,
+      apiKey: String(m.apiKey || '').trim(),
+      isFromExtList: true
     });
-  } else {
-    // Migrate từ customAiProfiles cũ (chỉ giữ những cấu hình có API key hoặc đang được dùng)
-    const profiles = Array.isArray(raw.customAiProfiles) ? raw.customAiProfiles : [];
-    const selectedProfId = raw.customAiSelectedProfileId || '';
-    profiles.forEach(p => {
-      if (!p || !p.model) return;
-      const hasKey = !!String(p.apiKey || '').trim();
-      const isActive = p.id === selectedProfId && !!String(raw.customAiApiKey || '').trim();
-      if (hasKey || isActive || isVilaoUrl(p.baseUrl)) {
-        pushExtModel({
-          model: p.model,
-          label: p.model,
-          baseUrl: p.baseUrl,
-          apiKey: p.apiKey || (isActive ? raw.customAiApiKey : '')
-        });
-      }
+  });
+
+  if (raw.profileType === 'openai_compatible' && raw.profileModel) {
+    pushExtModel({
+      model: raw.profileModel,
+      label: raw.profileModel,
+      baseUrl: raw.profileBaseUrl,
+      apiKey: raw.profileApiKey
     });
-
-    // Migrate từ customAiBaseUrl / customAiModel (hoặc glmApiKey cũ)
-    let flatBase = cleanBaseUrl(raw.customAiBaseUrl);
-    let flatKey = String(raw.customAiApiKey || '').trim();
-    let flatMod = String(raw.customAiModel || '').trim();
-    if (!flatBase && raw.glmApiKey) {
-      flatBase = 'https://api.z.ai/api/paas/v4';
-      flatKey = String(raw.glmApiKey || '').trim();
-      flatMod = String(raw.glmModel || 'glm-4.7-flash').trim();
-    }
-    if (flatMod && (flatKey || isVilaoUrl(flatBase))) {
-      pushExtModel({ model: flatMod, label: flatMod, baseUrl: flatBase, apiKey: flatKey });
-    }
-
-    // Migrate từ customRewriteGeminiModels & customProfileGeminiModels (loại openai_compatible)
-    const migrateCustomExtList = (arr) => {
-      (Array.isArray(arr) ? arr : []).forEach(m => {
-        if (m && (m.type === 'openai_compatible' || m.baseUrl)) {
-          pushExtModel({
-            model: m.model || m.value,
-            label: m.model || m.value,
-            baseUrl: m.baseUrl,
-            apiKey: m.apiKey
-          });
-        }
-      });
-    };
-    migrateCustomExtList(raw.customRewriteGeminiModels);
-    migrateCustomExtList(raw.customProfileGeminiModels);
-
-    if (raw.rewriteType === 'openai_compatible' && raw.rewriteModel) {
-      pushExtModel({
-        model: raw.rewriteModel,
-        label: raw.rewriteModel,
-        baseUrl: raw.rewriteBaseUrl,
-        apiKey: raw.rewriteApiKey
-      });
-    }
-    if (raw.profileType === 'openai_compatible' && raw.profileModel) {
-      pushExtModel({
-        model: raw.profileModel,
-        label: raw.profileModel,
-        baseUrl: raw.profileBaseUrl,
-        apiKey: raw.profileApiKey
-      });
-    }
   }
 
-  // Xóa thuộc tính tạm _dedupeKey trước khi lưu
   state.externalModels.forEach(m => { delete m._dedupeKey; });
 
-  // 3. Ánh xạ 4 slot hiện tại
-  let gModel = String(raw.geminiModel || 'gemini-3.7-flash').trim();
-  if (gModel === 'custom' && raw.geminiCustomModel) {
-    gModel = String(raw.geminiCustomModel).trim();
-  }
+  // 3. Ánh xạ 2 slot đang dùng: OCR ảnh (geminiModel) & Hồ sơ khách (slotProfileModel)
+  const gModel = String(raw.geminiModel || 'gemini-3.7-flash').trim();
   ensureGeminiInList(state, gModel);
   state.geminiModel = gModel || 'gemini-3.7-flash';
 
@@ -370,61 +282,15 @@ function migrateLegacyAiSettings(raw) {
     return hit ? hit.id : '';
   };
 
-  // Slot Nút "Khác"
-  if (raw.slotOtherModel && isValidSlotValue(state, raw.slotOtherModel)) {
-    state.slotOtherModel = raw.slotOtherModel;
-  } else if (raw.otherType === 'gemini' && raw.customAiModel) {
-    ensureGeminiInList(state, raw.customAiModel);
-    state.slotOtherModel = 'gem:' + raw.customAiModel;
-  } else {
-    const matchedOther = findExtIdByModelAndBase(raw.customAiModel, raw.customAiBaseUrl);
-    if (matchedOther) {
-      state.slotOtherModel = matchedOther;
-    } else if (state.externalModels.length > 0) {
-      state.slotOtherModel = state.externalModels[0].id;
-    } else {
-      state.slotOtherModel = 'gem:' + state.geminiModel;
-    }
-  }
-
-  // Slot AI Viết Lại
-  if (raw.slotRewriteModel && isValidSlotValue(state, raw.slotRewriteModel)) {
-    state.slotRewriteModel = raw.slotRewriteModel;
-  } else {
-    const rwList = Array.isArray(raw.customRewriteGeminiModels) ? raw.customRewriteGeminiModels : [];
-    const rwRawVal = String(raw.rewriteGeminiModel || raw.rewriteModel || 'gemini-3.5-flash-lite').trim();
-    const rwCustomItem = rwList.find(m => m && m.value === rwRawVal);
-    if (rwCustomItem && (rwCustomItem.type === 'openai_compatible' || rwCustomItem.baseUrl)) {
-      const id = findExtIdByModelAndBase(rwCustomItem.model || rwCustomItem.value, rwCustomItem.baseUrl);
-      state.slotRewriteModel = id || ('gem:gemini-3.5-flash-lite');
-    } else if (raw.rewriteType === 'openai_compatible' && raw.rewriteModel) {
-      const id = findExtIdByModelAndBase(raw.rewriteModel, raw.rewriteBaseUrl);
-      state.slotRewriteModel = id || ('gem:gemini-3.5-flash-lite');
-    } else {
-      const gemRw = rwRawVal || 'gemini-3.5-flash-lite';
-      ensureGeminiInList(state, gemRw);
-      state.slotRewriteModel = 'gem:' + gemRw;
-    }
-  }
-
-  // Slot AI Hồ Sơ
   if (raw.slotProfileModel && isValidSlotValue(state, raw.slotProfileModel)) {
     state.slotProfileModel = raw.slotProfileModel;
+  } else if (raw.profileType === 'openai_compatible' && raw.profileModel) {
+    const id = findExtIdByModelAndBase(raw.profileModel, raw.profileBaseUrl);
+    state.slotProfileModel = id || 'gem:gemini-3.5-flash-lite';
   } else {
-    const profList = Array.isArray(raw.customProfileGeminiModels) ? raw.customProfileGeminiModels : [];
-    const profRawVal = String(raw.profileGeminiModel || raw.profileModel || 'gemini-3.5-flash-lite').trim();
-    const profCustomItem = profList.find(m => m && m.value === profRawVal);
-    if (profCustomItem && (profCustomItem.type === 'openai_compatible' || profCustomItem.baseUrl)) {
-      const id = findExtIdByModelAndBase(profCustomItem.model || profCustomItem.value, profCustomItem.baseUrl);
-      state.slotProfileModel = id || ('gem:gemini-3.5-flash-lite');
-    } else if (raw.profileType === 'openai_compatible' && raw.profileModel) {
-      const id = findExtIdByModelAndBase(raw.profileModel, raw.profileBaseUrl);
-      state.slotProfileModel = id || ('gem:gemini-3.5-flash-lite');
-    } else {
-      const gemProf = profRawVal || 'gemini-3.5-flash-lite';
-      ensureGeminiInList(state, gemProf);
-      state.slotProfileModel = 'gem:' + gemProf;
-    }
+    const gemProf = String(raw.profileModel || 'gemini-3.5-flash-lite').trim() || 'gemini-3.5-flash-lite';
+    ensureGeminiInList(state, gemProf);
+    state.slotProfileModel = 'gem:' + gemProf;
   }
 
   return state;
@@ -469,8 +335,6 @@ function resolveSlotToFlat(state, slotVal) {
 }
 
 function compileFlatAiSettings(state) {
-  const other = resolveSlotToFlat(state, state.slotOtherModel);
-  const rw = resolveSlotToFlat(state, state.slotRewriteModel);
   const prof = resolveSlotToFlat(state, state.slotProfileModel);
 
   return {
@@ -481,33 +345,11 @@ function compileFlatAiSettings(state) {
     vilaoApiKey: state.vilaoApiKey,
     externalModels: state.externalModels,
     geminiModel: state.geminiModel,
-    geminiCustomModel: '',
-    slotOtherModel: state.slotOtherModel,
-    slotRewriteModel: state.slotRewriteModel,
     slotProfileModel: state.slotProfileModel,
-    // Dual-write biến phẳng cho luồng chạy AI PC & Mobile
-    otherType: other.type,
-    customAiBaseUrl: other.type === 'openai_compatible' ? other.baseUrl : '',
-    customAiApiKey: other.type === 'openai_compatible' ? other.apiKey : '',
-    customAiModel: other.model,
-    queProvider: 'gemini',
-    rewriteType: rw.type,
-    rewriteBaseUrl: rw.baseUrl,
-    rewriteApiKey: rw.type === 'openai_compatible' ? rw.apiKey : '',
-    rewriteModel: rw.model,
-    rewriteGeminiModel: rw.type === 'gemini' ? rw.model : '',
-    rewriteGeminiApiKey: '',
     profileType: prof.type,
     profileBaseUrl: prof.baseUrl,
     profileApiKey: prof.type === 'openai_compatible' ? prof.apiKey : '',
     profileModel: prof.model,
-    profileGeminiModel: prof.type === 'gemini' ? prof.model : '',
-    profileGeminiApiKey: '',
-    // Bỏ hoàn toàn Độ bay bổng & Top P (luôn để trống = mặc định của model)
-    aiTemperature: '',
-    aiTopP: '',
-    rewriteTemperature: '',
-    rewriteTopP: '',
     aiPoolMigrated: true,
     aiSettingsUpdatedAt: Number(state.aiSettingsUpdatedAt || 0)
   };
@@ -852,10 +694,7 @@ function renderAllAiUi() {
   populateGeminiOnlySelect(els.geminiModel, aiState.geminiModel);
   aiState.geminiModel = els.geminiModel ? els.geminiModel.value : aiState.geminiModel;
 
-  const firstGem = 'gem:' + (aiState.geminiModel || 'gemini-3.5-flash-lite');
-  aiState.slotOtherModel = populateUnifiedSelect(els.slotOtherModel, aiState.slotOtherModel, firstGem);
-  aiState.slotRewriteModel = populateUnifiedSelect(els.slotRewriteModel, aiState.slotRewriteModel, 'gem:gemini-3.5-flash-lite');
-  aiState.slotProfileModel = populateUnifiedSelect(els.slotProfileModel, aiState.slotProfileModel, 'gem:gemini-3.5-flash-lite');
+  if (els.slotProfileModel) aiState.slotProfileModel = populateUnifiedSelect(els.slotProfileModel, aiState.slotProfileModel, 'gem:gemini-3.5-flash-lite');
 }
 
 function syncVaultInputsToState() {
@@ -863,8 +702,6 @@ function syncVaultInputsToState() {
   if (els.vilaoBaseUrl) aiState.vilaoBaseUrl = cleanBaseUrl(els.vilaoBaseUrl.value) || DEFAULT_VILAO_URL;
   if (els.vilaoApiKey) aiState.vilaoApiKey = els.vilaoApiKey.value.trim();
   if (els.geminiModel) aiState.geminiModel = els.geminiModel.value;
-  if (els.slotOtherModel) aiState.slotOtherModel = els.slotOtherModel.value;
-  if (els.slotRewriteModel) aiState.slotRewriteModel = els.slotRewriteModel.value;
   if (els.slotProfileModel) aiState.slotProfileModel = els.slotProfileModel.value;
 }
 
@@ -927,8 +764,6 @@ function removeGeminiModel(code) {
   const remaining = getVisibleGeminiModelsFrom(aiState);
   const fallbackGem = remaining[0].value;
   if (aiState.geminiModel === code) aiState.geminiModel = fallbackGem;
-  if (aiState.slotOtherModel === 'gem:' + code) aiState.slotOtherModel = 'gem:' + fallbackGem;
-  if (aiState.slotRewriteModel === 'gem:' + code) aiState.slotRewriteModel = 'gem:' + fallbackGem;
   if (aiState.slotProfileModel === 'gem:' + code) aiState.slotProfileModel = 'gem:' + fallbackGem;
 
   renderAllAiUi();
@@ -982,12 +817,6 @@ function removeExternalModel(extId) {
   const target = aiState.externalModels.find(m => m.id === extId);
   aiState.externalModels = aiState.externalModels.filter(m => m.id !== extId);
 
-  const fallback = aiState.externalModels.length > 0
-    ? aiState.externalModels[0].id
-    : ('gem:' + (aiState.geminiModel || 'gemini-3.5-flash-lite'));
-
-  if (aiState.slotOtherModel === extId) aiState.slotOtherModel = fallback;
-  if (aiState.slotRewriteModel === extId) aiState.slotRewriteModel = 'gem:gemini-3.5-flash-lite';
   if (aiState.slotProfileModel === extId) aiState.slotProfileModel = 'gem:gemini-3.5-flash-lite';
 
   renderAllAiUi();
@@ -1104,13 +933,23 @@ async function syncBidirectionalWithMobile(isManual = false) {
 
 function loadSettings() {
   chrome.storage.sync.get(STORAGE_DEFAULTS, (data) => {
+    // Tự động chuyển link Gem cũ sang gemini.google.com/app 1 lần duy nhất
+    if (!data.dambcUrlMigrated) {
+      const migPatch = { dambcUrlMigrated: true };
+      if (!data.geminiUrl || data.geminiUrl.trim() === LEGACY_GEM_URL) {
+        data.geminiUrl = PC_DEFAULTS.geminiUrl;
+        migPatch.geminiUrl = PC_DEFAULTS.geminiUrl;
+      }
+      chrome.storage.sync.set(migPatch);
+    }
+
     // Nạp các trường Tab 2 & Tab 3
     Object.keys(PC_DEFAULTS).forEach(id => {
       if (els[id]) els[id].value = data[id] !== undefined ? data[id] : PC_DEFAULTS[id];
     });
 
-    // Migrate & nạp Kho Model + 4 slot
-    const needsMigrationSave = !data.slotOtherModel || !data.slotRewriteModel || !data.slotProfileModel || !Array.isArray(data.externalModels);
+    // Chuẩn hóa & nạp Kho Model + 2 slot (OCR ảnh & Hồ sơ)
+    const needsMigrationSave = !data.slotProfileModel || !Array.isArray(data.externalModels);
     aiState = migrateLegacyAiSettings(data);
 
     renderAllAiUi();
@@ -1143,8 +982,8 @@ async function saveSettings() {
   const bW = parseInt(els.businessWidth.value, 10) || PC_DEFAULTS.businessWidth;
   const bH = parseInt(els.businessHeight.value, 10) || PC_DEFAULTS.businessHeight;
 
-  if (gW < 400 || gH < 300 || cW < 400 || cH < 300 || bW < 400 || bH < 300) {
-    showStatus('Kích thước cửa sổ tối thiểu: 400×300');
+  if (gW < 360 || gH < 300 || cW < 400 || cH < 300 || bW < 400 || bH < 300) {
+    showStatus('Kích thước cửa sổ tối thiểu: Gemini 360×300, khác 400×300');
     return;
   }
 
@@ -1161,7 +1000,10 @@ async function saveSettings() {
   const compiledAi = compileFlatAiSettings(aiState);
 
   const fullPayload = Object.assign({}, compiledAi, {
-    geminiUrl: gUrl, geminiWidth: gW, geminiHeight: gH,
+    geminiUrl: gUrl,
+    dambcStep2Cmd: els.dambcStep2Cmd ? els.dambcStep2Cmd.value.trim() : PC_DEFAULTS.dambcStep2Cmd,
+    dambcUrlMigrated: true,
+    geminiWidth: gW, geminiHeight: gH,
     claudeUrl: cUrl, claudeWidth: cW, claudeHeight: cH,
     businessWidth: bW, businessHeight: bH,
     luchaoUrl: lUrl,
@@ -1191,33 +1033,19 @@ function resetSettings() {
     vilaoApiKey: '',
     externalModels: [],
     geminiModel: 'gemini-3.7-flash',
-    slotOtherModel: 'gem:gemini-3.7-flash',
-    slotRewriteModel: 'gem:gemini-3.5-flash-lite',
     slotProfileModel: 'gem:gemini-3.5-flash-lite',
-    otherType: 'gemini',
-    customAiBaseUrl: '',
-    customAiApiKey: '',
-    customAiModel: 'gemini-3.7-flash',
-    rewriteType: 'gemini',
-    rewriteBaseUrl: '',
-    rewriteApiKey: '',
-    rewriteModel: 'gemini-3.5-flash-lite',
-    rewriteGeminiModel: 'gemini-3.5-flash-lite',
     profileType: 'gemini',
     profileBaseUrl: '',
     profileApiKey: '',
     profileModel: 'gemini-3.5-flash-lite',
-    profileGeminiModel: 'gemini-3.5-flash-lite',
-    aiTemperature: '',
-    aiTopP: '',
-    rewriteTemperature: '',
-    rewriteTopP: '',
     aiPoolMigrated: true,
     aiSettingsUpdatedAt: 0
   });
-  chrome.storage.sync.set(resetPayload, () => {
-    loadSettings();
-    showStatus('Đã khôi phục mặc định');
+  chrome.storage.sync.remove(LEGACY_UNUSED_SYNC_KEYS, () => {
+    chrome.storage.sync.set(resetPayload, () => {
+      loadSettings();
+      showStatus('Đã khôi phục mặc định');
+    });
   });
 }
 

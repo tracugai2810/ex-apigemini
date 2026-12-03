@@ -160,26 +160,15 @@
         </div>
 
         <div class="slot-group">
-          <label for="geminiModel">Nút Gemini &amp; Quét Seri (OCR)</label>
+          <label for="geminiModel">Quét Seri Tiền (Nút 🔍 OCR)</label>
           <select id="geminiModel" class="select-input"></select>
-          <p class="hint hint-sm">Chỉ dùng các model Google Gemini để đảm bảo đọc ảnh số seri tiền chính xác.</p>
+          <p class="hint hint-sm">Chỉ dùng các model Google Gemini để đọc ảnh số seri tờ tiền chính xác.</p>
         </div>
 
         <div class="slot-group">
-          <label for="slotOtherModel">Nút "Khác" (Luận quẻ phụ)</label>
-          <select id="slotOtherModel" class="select-input"></select>
-        </div>
-
-        <div class="slot-group">
-          <label for="slotRewriteModel">AI Viết Lại (Bước 2 — Văn phong người thật)</label>
-          <select id="slotRewriteModel" class="select-input"></select>
-          <p class="hint hint-sm">Áp dụng prompt từ viet-lai.md sau khi luận quẻ xong.</p>
-        </div>
-
-        <div class="slot-group">
-          <label for="slotProfileModel">AI Tổng hợp Hồ sơ (Nút Hồ sơ)</label>
+          <label for="slotProfileModel">AI Tổng hợp Hồ sơ (Nút 📋 Hồ sơ)</label>
           <select id="slotProfileModel" class="select-input"></select>
-          <p class="hint hint-sm">Đọc lịch sử tin nhắn Sapo để tổng hợp hồ sơ ngữ cảnh khách hàng.</p>
+          <p class="hint hint-sm">Chọn Google Gemini hoặc Vilao / API ngoài để đọc lịch sử Sapo &amp; tổng hợp hồ sơ khách hàng.</p>
         </div>
       </section>
     </div>
@@ -225,13 +214,16 @@
     <!-- TAB 3: CỬA SỔ POPUP -->
     <div class="tab-panel" id="tab-popup">
       <section class="card">
-        <h2>Gemini Popup</h2>
-        <label for="geminiUrl">URL</label>
-        <input type="url" id="geminiUrl" placeholder="https://gemini.google.com/...">
+        <h2>Gemini DAMBC Popup</h2>
+        <label for="geminiUrl">URL Gemini (mặc định mở tab Nhiệm vụ)</label>
+        <input type="url" id="geminiUrl" placeholder="https://gemini.google.com/app">
+        <label for="dambcStep2Cmd">Lệnh Bước 2 (gửi sau khi luận xong)</label>
+        <input type="text" id="dambcStep2Cmd" placeholder="@vietlai">
+        <p class="hint hint-sm">Mặc định <b>@vietlai</b>. Để trống nếu chỉ muốn chạy 1 bước rồi trả bài luôn.</p>
         <div class="row">
           <div class="field">
             <label for="geminiWidth">Rộng (px)</label>
-            <input type="number" id="geminiWidth" min="400" max="2000">
+            <input type="number" id="geminiWidth" min="360" max="2000">
           </div>
           <div class="field">
             <label for="geminiHeight">Cao (px)</label>
@@ -241,7 +233,7 @@
       </section>
 
       <section class="card">
-        <h2>Claude Popup</h2>
+        <h2>Claude Popup (Fallback nút xanh lá)</h2>
         <label for="claudeUrl">URL</label>
         <input type="url" id="claudeUrl" placeholder="https://claude.ai/...">
         <div class="row">

@@ -1,30 +1,29 @@
 /**
- * Sapo Auto Order v2.0.0 (API ORDER)
- * --------------------------------------------------
- * - v2.0: Chuyển tạo đơn từ click DOM sang gọi API trực tiếp.
- *         page_id & facebook_page_id bắt ĐỘNG từ API Sapo.
- * - v1.2: Thêm datetime picker cho text scan & manual input.
- * - Tối ưu hóa hiệu năng & độ ổn định tuyệt đối.
- * --------------------------------------------------
+ * Sapo Auto Order & DAMBC v2.0.0
+ * - Bắt SAPO_TOKEN & page_ids gửi lên bdsd (gasBankingUrl)
+ * - OCR seri tờ tiền (Gemini) + Nút Ảnh ẩn
+ * - Tổng hợp Hồ sơ ngữ cảnh (Gemini + Vilao/API ngoài -> Sheet)
+ * - 1 nút DAMBC duy nhất (Popup Gemini tự động 2 bước + Fallback Claude/Gemini)
  */
 
-// === INJECT TOKEN & PAGE INTERCEPTOR (trước IIFE) ===
 try {
   const _s = document.createElement('script');
   _s.src = chrome.runtime.getURL('inject.js');
   (document.head || document.documentElement).appendChild(_s);
-} catch(_e) { console.error('[SA] inject.js load error:', _e); }
+} catch (_e) {
+  console.error('[SA] inject.js load error:', _e);
+}
 
 (() => {
   "use strict";
 
-  // Kiểm tra môi trường Sapo
   const HOST = location.hostname;
   if (HOST.includes("mysapo.net") && window === window.top) return;
   if (!HOST.includes("sapoapps.vn") && !HOST.includes("mysapo.net")) return;
 
+  const DAMBC_RUNNING_TTL_MS = 21 * 60 * 1000;
+
   const SapoAuto_v1 = {
-    // 1. CẤU HÌNH HỆ THỐNG
     CONFIG: {
       SKIP_W: ["avatar", "emoji", "sticker", "icon", "logo", "favicon", "gravatar", "badge", "sprite", "profile", "gif", "svg"],
       luchaoUrl: "https://dshc-luc-hao.vercel.app/",
@@ -41,31 +40,24 @@ try {
         { label: "Anh (UTC 0)", value: "+00:00" }
       ],
       API: {
-        LOCATION_ID: 885876,
         DEFAULT_TENANT: "janet.mysapo.net"
       }
     },
 
-    // 2. BIẾN TRẠNG THÁI (STATE)
     STATE: {
-      busy: false,
       toastTimer: null,
-      scanTimer: null,
-      activeBadges: new Map(),   // Lưu cặp Image -> Badge để đồng bộ vị trí
-      activeTextGroups: new Map(), // FIX BUG FOLLOW TAB: Lưu cặp div -> sa-group để cleanup
-      textKeys: new Set(), // Track theo nội dung text — tránh re-create khi Sapo re-render
-      myToken: "",         // Token xác thực Sapo (bắt từ inject.js)
-      pageMap: new Map(),  // Map<conversationId, {pageId, fbPageId}> — lưu per-conversation, tránh ghi đè loạn
-      activePorts: new Map(), // Map<serial, {port, timer}> — giữ nhịp tim Port với Background
-      contextMetaCache: new Map() // Map<convId, {hasContext, updatedAt, fetchedAt}> — cache giờ Sheet 60s
+      activeBadges: new Map(),
+      activeTextGroups: new Map(),
+      textKeys: new Set(),
+      myToken: "",
+      pageMap: new Map(),
+      activePorts: new Map(),
+      contextMetaCache: new Map()
     },
 
-    // 2b. LƯU / ĐỌC SERI TỪ STORAGE (Persistent, per-image — không chia sẻ giữa các ảnh khác nhau)
     STORAGE_KEY: "sa_serial_img_",
     storage: {
-      // Tạo key riêng cho từng ảnh dựa vào src
       _key(imgSrc) {
-        // Lấy 80 ký tự cuối của src làm key (đủ unique, tránh quá dài)
         const tail = (imgSrc || "").slice(-80).replace(/[^a-zA-Z0-9]/g, "_");
         return SapoAuto_v1.STORAGE_KEY + tail;
       },
@@ -73,11 +65,9 @@ try {
         try {
           const key = this._key(imgSrc);
           if (typeof chrome !== "undefined" && chrome?.storage?.local) {
-            chrome.storage.local.set({
-              [key]: { serial: String(serial || ""), savedAt: Date.now() }
-            });
+            chrome.storage.local.set({ [key]: { serial: String(serial || ""), savedAt: Date.now() } });
           }
-        } catch(e) {}
+        } catch (e) {}
       },
       load(imgSrc, cb) {
         try {
@@ -86,10 +76,7 @@ try {
             chrome.storage.local.get([key], (res) => {
               const raw = res?.[key];
               if (!raw) { cb(""); return; }
-              if (typeof raw === 'string') {
-                cb(raw);
-                return;
-              }
+              if (typeof raw === 'string') { cb(raw); return; }
               if (typeof raw === 'object') {
                 if (raw.savedAt && (Date.now() - raw.savedAt > 86400000)) {
                   chrome.storage.local.remove(key);
@@ -104,7 +91,7 @@ try {
           } else {
             cb("");
           }
-        } catch(e) { cb(""); }
+        } catch (e) { cb(""); }
       },
       clear(imgSrc) {
         try {
@@ -112,85 +99,50 @@ try {
           if (typeof chrome !== "undefined" && chrome?.storage?.local) {
             chrome.storage.local.remove(key);
           }
-        } catch(e) {}
+        } catch (e) {}
       }
     },
 
-    // 2c. MODULE XỬ LÝ AI (OCR & TEXT GENERATION via Gemini API)
     aiService: {
-      apiKeys: [],
-      model: "gemini-3.5-flash-lite",
-      FALLBACK_MODELS: [
-        "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.5-flash", 
-        "gemini-3-flash", "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash", 
-        "gemini-2.0-flash-lite", "gemini-1.5-flash"
-      ],
+      apiKey: "",
+      model: "gemini-3.7-flash",
 
-      // === CONVERSATION HISTORY: Lưu tóm tắt quẻ đã luận để AI nhớ ngữ cảnh ===
-      // Đồng bộ qua Google Sheets (Apps Script) — hoạt động trên mọi máy, mọi trình duyệt
       conversationHistory: {
-        STORAGE_PREFIX: 'sa_conv_hist_',
-        MAX_SUMMARIES: 3, // Giữ tối đa 3 quẻ gần nhất
-        _cache: new Map(), // In-memory cache để đọc nhanh trong phiên làm việc
-        _sheetUrl: null,   // URL Google Apps Script (đọc từ settings)
+        _sheetUrl: null,
         _urlLoaded: false,
 
-        _key(convId) {
-          return this.STORAGE_PREFIX + (convId || 'default');
-        },
-
-        // Đọc URL Apps Script từ settings (chạy 1 lần)
         async _ensureUrl() {
           if (this._urlLoaded) return;
           this._urlLoaded = true;
           try {
             const data = await new Promise((resolve) => {
-              if (typeof chrome !== 'undefined' && chrome?.storage?.sync) {
+              if (typeof chrome !== "undefined" && chrome?.storage?.sync) {
                 chrome.storage.sync.get({ syncSheetUrl: '' }, resolve);
               } else { resolve({}); }
             });
             this._sheetUrl = (data.syncSheetUrl || '').trim();
-            if (this._sheetUrl) console.log('[SA] Sheet URL đã load:', this._sheetUrl.substring(0, 50) + '...');
-          } catch(e) { this._sheetUrl = ''; }
+          } catch (e) {
+            this._sheetUrl = '';
+          }
         },
 
-        // Gọi Google Sheet qua Apps Script (GET request) — Có tự động thử lại khi timeout
         async _fetchSheet(params) {
           await this._ensureUrl();
           if (!this._sheetUrl) return null;
           const url = this._sheetUrl + '?' + new URLSearchParams(params).toString();
-          const maxRetries = (params && params.action === 'save') ? 1 : 2; // Lưu gửi 1 lần tránh ghi trùng, Đọc thử 2 lần
-          for (let attempt = 1; attempt <= maxRetries; attempt++) {
+          for (let attempt = 1; attempt <= 2; attempt++) {
             try {
               const controller = new AbortController();
-              const timeoutId = setTimeout(() => controller.abort(), 20000); // 20s timeout để Apps Script kịp xử lý
+              const timeoutId = setTimeout(() => controller.abort(), 20000);
               const res = await fetch(url, { redirect: 'follow', signal: controller.signal });
               clearTimeout(timeoutId);
               if (!res.ok) throw new Error(`HTTP ${res.status}`);
               return await res.json();
-            } catch(e) {
-              console.log(`[SA] Lỗi kết nối Google Sheet (lần ${attempt}/${maxRetries}):`, e.message);
-              if (attempt < maxRetries) {
-                await new Promise(r => setTimeout(r, 1000));
-              }
+            } catch (e) {
+              if (attempt < 2) await new Promise(r => setTimeout(r, 1000));
             }
           }
           return null;
-        },
-
-        async get(convId) {
-          try {
-            // ĐỌC THẲNG TỪ GOOGLE SHEET CHỈ THEO convId 100% (Tuyệt đối không dùng tên khách)
-            const result = await this._fetchSheet({
-              action: 'get',
-              convId: convId
-            });
-
-            if (result && result.success && Array.isArray(result.data)) {
-              return result.data;
-            }
-            return [];
-          } catch(e) { return []; }
         },
 
         _getCustomerName() {
@@ -208,55 +160,14 @@ try {
                 return el.innerText.trim();
               }
             }
-          } catch(e) {}
+          } catch (e) {}
           return "";
-        },
-
-        async save(convId, summaries, customerName) {
-          try {
-            const finalName = customerName || this._getCustomerName();
-            // GHI THẲNG LÊN GOOGLE SHEET 100%
-            await this._fetchSheet({
-              action: 'save',
-              convId: convId,
-              customerName: finalName,
-              data: JSON.stringify(summaries)
-            });
-          } catch(e) { console.log('[SA] Lỗi lưu ngữ cảnh:', e); }
-        },
-
-        async add(convId, summary, customerName) {
-          try {
-            const finalName = customerName || this._getCustomerName();
-            // GỬI TÓM TẮT MỚI THẲNG LÊN GOOGLE SHEET
-            await this._fetchSheet({
-              action: 'save',
-              convId: convId,
-              customerName: finalName,
-              data: summary
-            });
-          } catch(e) { console.log('[SA] Lỗi thêm ngữ cảnh:', e); }
         },
 
         async clear(convId) {
           try {
-            this._cache.delete(this._key(convId));
-
-            // Xóa trên Google Sheet
-            await this._fetchSheet({ action: 'delete', convId: convId });
-          } catch(e) {}
-        },
-
-        async buildContext(convId) {
-          const summaries = await this.get(convId);
-          if (summaries.length === 0) return '';
-          let ctx = '\n\n---\n[NGỮ CẢNH CÁC QUẺ ĐÃ LUẬN TRƯỚC ĐÓ CHO KHÁCH NÀY — Hãy tham khảo để luận nhất quán, không mâu thuẫn với các quẻ trước]:\n';
-          summaries.forEach((s, i) => {
-            const entry = typeof s === 'string' ? s : s.text;
-            const time = (s && s.time) ? ` (${s.time})` : '';
-            ctx += `\nQuẻ trước #${i + 1}${time}: ${entry}\n`;
-          });
-          return ctx;
+            await this._fetchSheet({ action: 'delete', convId });
+          } catch (e) {}
         }
       },
 
@@ -264,19 +175,19 @@ try {
         try {
           const data = await new Promise(r => {
             if (typeof chrome !== "undefined" && chrome?.storage?.sync) {
-              chrome.storage.sync.get({ geminiApiKey: "", geminiModel: "gemini-3.7-flash", aiTemperature: "", aiTopP: "" }, r);
-            } else { r({ geminiApiKey: "", geminiModel: "gemini-3.7-flash", aiTemperature: "", aiTopP: "" }); }
+              chrome.storage.sync.get({ geminiApiKey: "", geminiModel: "gemini-3.7-flash" }, r);
+            } else { r({ geminiApiKey: "", geminiModel: "gemini-3.7-flash" }); }
           });
           this.apiKey = (data.geminiApiKey || "").trim();
           this.model = data.geminiModel || "gemini-3.7-flash";
-          this.temperature = (data.aiTemperature !== "" && data.aiTemperature !== undefined && data.aiTemperature !== null && !isNaN(parseFloat(data.aiTemperature))) ? parseFloat(data.aiTemperature) : null;
-          this.topP = (data.aiTopP !== "" && data.aiTopP !== undefined && data.aiTopP !== null && !isNaN(parseFloat(data.aiTopP))) ? parseFloat(data.aiTopP) : null;
-        } catch(e) { this.apiKey = ""; }
+        } catch (e) {
+          this.apiKey = "";
+        }
       },
 
       isReady() { return !!this.apiKey; },
 
-      async _callModel(modelName, apiKey, payload, timeoutMs = 25000) {
+      async _callModel(modelName, apiKey, payload, timeoutMs = 20000) {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
         try {
@@ -291,22 +202,12 @@ try {
           );
           if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
-            const errMsg = errData?.error?.message || `Error ${res.status}`;
-            throw new Error(errMsg);
+            throw new Error(errData?.error?.message || `Error ${res.status}`);
           }
           return await res.json();
         } finally {
           clearTimeout(timeoutId);
         }
-      },
-
-      async executeWithFallback(payload, actionName, timeoutMs = 45000) {
-        if (!this.isReady()) throw new Error("Chưa cấu hình API Key");
-        const modelName = this.model || "gemini-3.7-flash";
-        SapoAuto_v1.utils.log(`${actionName} model: ${modelName}`);
-        let actText = actionName === "OCR" ? "Quét Seri" : "Gọi AI";
-        SapoAuto_v1.utils.toast(`⌛ Đang ${actText} (${modelName})...`, "info", 0);
-        return await this._callModel(modelName, this.apiKey, payload, timeoutMs);
       },
 
       async scanSerial(imgSrc) {
@@ -326,83 +227,25 @@ try {
         const payload = {
           contents: [{
             parts: [
-              { inlineData: { mimeType: mimeType, data: base64 } },
+              { inlineData: { mimeType, data: base64 } },
               { text: "Nhìn ảnh này, nếu có tờ tiền Việt Nam, hãy đọc số seri trên tờ tiền. Chỉ trả về ĐÚNG phần SỐ (digits) của seri, bỏ qua chữ cái prefix. Nếu không tìm thấy tờ tiền hoặc seri, trả về duy nhất chữ NONE. Không giải thích gì thêm." }
             ]
           }]
         };
 
-        const json = await this.executeWithFallback(payload, "OCR", 15000);
+        const modelName = this.model || "gemini-3.7-flash";
+        SapoAuto_v1.utils.toast(`⌛ Đang Quét Seri (${modelName})...`, "info", 0);
+        const json = await this._callModel(modelName, this.apiKey, payload, 20000);
         const text = (json.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
         if (!text || text.toUpperCase() === "NONE") return null;
         const digits = text.replace(/\D/g, "");
         return digits.length >= 5 ? digits : null;
-      },
-
-      async generateText(promptText) {
-        await this.init();
-        if (!this.isReady()) return null;
-        const payload = {
-          contents: [{
-            parts: [ { text: promptText } ]
-          }]
-        };
-        const genConfig = {};
-        if (this.temperature !== null && typeof this.temperature === 'number' && !isNaN(this.temperature)) genConfig.temperature = this.temperature;
-        if (this.topP !== null && typeof this.topP === 'number' && !isNaN(this.topP)) genConfig.topP = this.topP;
-        if (Object.keys(genConfig).length > 0) payload.generationConfig = genConfig;
-        const json = await this.executeWithFallback(payload, "TextGen", 60000); // Tăng lên 60s để AI đủ thời gian nhai file kiến thức lớn
-        return (json.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
-      },
-
-      // === LUẬN QUẺ CÓ NGỮ CẢNH: Gửi kèm tóm tắt các quẻ trước để AI nhất quán ===
-      async generateTextWithHistory(promptText, conversationId, customerName) {
-        await this.init();
-        if (!this.isReady()) return null;
-
-        // Lấy ngữ cảnh các quẻ đã luận trước đó cho khách này (async — đồng bộ qua Google Sheet)
-        const historyContext = await this.conversationHistory.buildContext(conversationId);
-
-        // Yêu cầu AI tóm tắt cuối bài để lưu cho lần sau (nhấn mạnh KHÔNG rút ngắn bài luận)
-        const summaryInstruction = '\n\n---\n[YÊU CẦU BẮT BUỘC]: Hãy viết bài luận ĐẦY ĐỦ CHI TIẾT như bình thường, KHÔNG được rút ngắn hay lược bỏ nội dung. Sau khi viết XONG toàn bộ bài luận, hãy viết THÊM 1 đoạn tóm tắt ở cuối cùng theo đúng format sau:\n[TÓM_TẮT]: (Ghi lại: câu hỏi khách hỏi gì, tên quẻ chủ và quẻ biến, kết luận chính của quẻ, lời khuyên cốt lõi, các hào động quan trọng — viết 3-5 câu ngắn gọn nhưng đủ ý để tham khảo cho lần sau)';
-
-        const fullPrompt = promptText + historyContext + summaryInstruction;
-
-        const payload = {
-          contents: [{
-            parts: [{ text: fullPrompt }]
-          }]
-        };
-        const genConfig = {};
-        if (this.temperature !== null && typeof this.temperature === 'number' && !isNaN(this.temperature)) genConfig.temperature = this.temperature;
-        if (this.topP !== null && typeof this.topP === 'number' && !isNaN(this.topP)) genConfig.topP = this.topP;
-        if (Object.keys(genConfig).length > 0) payload.generationConfig = genConfig;
-        const json = await this.executeWithFallback(payload, "TextGen", 60000);
-        let result = (json.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
-
-        // Tách phần tóm tắt ra khỏi kết quả để lưu ngầm
-        let summary = "";
-        const summaryMatch = result.match(/(?:^|\n)\s*(?:[#*`_~-]*\s*)?\[?\s*TÓM[_ ]TẮT(?:\s+QUẺ)?\s*\]?\s*[*`_~-]*\s*:?\s*([\s\S]+)$/i);
-        if (summaryMatch && summaryMatch[1] && summaryMatch[1].trim().length > 10) {
-          summary = summaryMatch[1].trim();
-          result = result.replace(/(?:\n+[-—~*_]*)*\s*(?:\n+\s*(?:[#*`_~-]*\s*)?\[?\s*TÓM[_ ]TẮT(?:\s+QUẺ)?\s*\]?\s*[*`_~-]*\s*:?[\s\S]*)$/i, '').trim();
-        } else {
-          summary = result.slice(0, 300).replace(/\n+/g, ' ').trim();
-        }
-        if (summary) {
-          await this.conversationHistory.add(conversationId, summary, customerName);
-          console.log('[SA] Đã lưu tóm tắt quẻ cho conversation:', conversationId);
-        }
-
-        return result;
       }
     },
 
-    // 3. HÀM TIỆN ÍCH (HELPERS)
     utils: {
-      wait: ms => new Promise(r => setTimeout(r, ms)),
-      log: (...a) => console.log("[SA v1.0]", ...a),
-      
+      log: (...a) => console.log("[SA v2]", ...a),
+
       toast(m, c, duration = 3000) {
         const self = SapoAuto_v1;
         let t = document.getElementById("sa-toast");
@@ -416,25 +259,20 @@ try {
         t.style.display = "block";
         clearTimeout(self.STATE.toastTimer);
         if (duration > 0) {
-          self.STATE.toastTimer = setTimeout(() => t.style.display = "none", duration);
+          self.STATE.toastTimer = setTimeout(() => { t.style.display = "none"; }, duration);
         }
       },
 
-      setVal(el, v) {
-        el.focus();
-        const d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value");
-        if (d?.set) d.set.call(el, v); else el.value = v;
-        el.dispatchEvent(new Event("input", { bubbles: true }));
-        el.dispatchEvent(new Event("change", { bubbles: true }));
+      dataURLtoBlob(dataurl) {
+        const arr = dataurl.split(',');
+        const mime = arr[0].match(/:(.*?);/)[1];
+        const bstr = atob(arr[1]);
+        let n = bstr.length;
+        const u8arr = new Uint8Array(n);
+        while (n--) u8arr[n] = bstr.charCodeAt(n);
+        return new Blob([u8arr], { type: mime });
       },
 
-      dataURLtoBlob(dataurl) {
-        const arr = dataurl.split(','), mime = arr[0].match(/:(.*?);/)[1];
-        const bstr = atob(arr[1]);
-        let n = bstr.length, u8arr = new Uint8Array(n);
-        while(n--) u8arr[n] = bstr.charCodeAt(n);
-        return new Blob([u8arr], {type:mime});
-      },
       getActiveConversationId() {
         const urlParams = new URLSearchParams(window.location.search);
         return urlParams.get('conversationId') || urlParams.get('conversation_id') || "default";
@@ -476,37 +314,10 @@ try {
           return { truncated: true, reason: `API dừng bất thường (${reason})` };
         }
         const str = String(text || '').trim();
-        if (!str) {
-          return { truncated: true, reason: 'Hồ sơ rỗng' };
-        }
+        if (!str) return { truncated: true, reason: 'Hồ sơ rỗng' };
         const hasSection3 = /(?:^|\n)\s*(?:[#*_>\-\s]*)(?:(?:3|III)\s*[\.\):]\s*(?:[#*_]*\s*)?(?:GHI\s*CHÚ|LƯU\s*Ý|TRẠNG\s*THÁI|TỔNG\s*KẾT|CHỐT|MÂU\s*THUẪN)|GHI\s*CHÚ\s*QUAN\s*TRỌNG|KHÔNG\s*MÂU\s*THUẪN)/i.test(str);
-        if (!hasSection3) {
-          return { truncated: true, reason: 'Thiếu Mục 3 (có thể bị cắt đoạn)' };
-        }
+        if (!hasSection3) return { truncated: true, reason: 'Thiếu Mục 3 (có thể bị cắt đoạn)' };
         return { truncated: false, reason: '' };
-      },
-
-      async getContextMeta(convId, force = false) {
-        const self = SapoAuto_v1;
-        if (!convId || convId === 'default') return { hasContext: false, updatedAt: '' };
-        const cached = self.STATE.contextMetaCache.get(convId);
-        if (!force && cached && (Date.now() - cached.fetchedAt < 60000)) {
-          return cached;
-        }
-        try {
-          if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
-            const res = await new Promise(resolve => {
-              chrome.runtime.sendMessage({ action: 'getContextMeta', convId }, (resp) => {
-                if (chrome.runtime.lastError) resolve({ success: false, hasContext: false, updatedAt: '' });
-                else resolve(resp || { success: false, hasContext: false, updatedAt: '' });
-              });
-            });
-            const meta = { hasContext: !!res.hasContext, updatedAt: res.updatedAt || '', fetchedAt: Date.now() };
-            if (res.success !== false) self.STATE.contextMetaCache.set(convId, meta);
-            return meta;
-          }
-        } catch(e) {}
-        return cached || { hasContext: false, updatedAt: '' };
       },
 
       startKeepAlivePort(serial) {
@@ -519,13 +330,13 @@ try {
                 const old = self.STATE.activePorts.get(serial);
                 if (old && old.timer) clearInterval(old.timer);
                 if (old && old.port) old.port.disconnect();
-              } catch(e) {}
+              } catch (e) {}
               self.STATE.activePorts.delete(serial);
             }
 
             const port = chrome.runtime.connect({ name: 'sa_keepalive_' + serial });
             const timer = setInterval(() => {
-              try { port.postMessage({ ping: true }); } catch(e) { clearInterval(timer); }
+              try { port.postMessage({ ping: true }); } catch (e) { clearInterval(timer); }
             }, 20000);
 
             port.onDisconnect.addListener(() => {
@@ -535,9 +346,7 @@ try {
 
             self.STATE.activePorts.set(serial, { port, timer });
           }
-        } catch(e) {
-          console.warn('[SA] Lỗi mở port keep-alive:', e);
-        }
+        } catch (e) {}
       },
 
       stopKeepAlivePort(serial) {
@@ -551,7 +360,7 @@ try {
             }
             self.STATE.activePorts.delete(serial);
           }
-        } catch(e) {}
+        } catch (e) {}
       },
 
       bindQuestionDraft(questionInput, qKey) {
@@ -589,14 +398,13 @@ try {
       }
     },
 
-    // 4. (ĐÃ CHUYỂN SANG API — KHÔNG CẦN DOM SELECTORS)
-    dom: {},
-
-    // 5. (ĐÃ GỠ BỎ NÚT TẠO ĐƠN THỦ CÔNG — HỆ THỐNG CHẠY TỰ ĐỘNG 24/7)
-    core: {},
-
-    // 6. HỆ THỐNG HIỂN THỊ (UI SYSTEM)
     ui: {
+      _dambcBtnsForSerial(serial) {
+        return Array.from(document.querySelectorAll(
+          `.btn-dambc[data-serial="${serial}"], .btn-dambc-txt[data-serial="${serial}"]`
+        ));
+      },
+
       applySavedStateImage(btn, serial, originalText, originalOnClick) {
         const imgKey = "sa_img_" + serial;
         if (typeof chrome !== "undefined" && chrome?.storage?.local) {
@@ -609,7 +417,7 @@ try {
             }
             const imageData = (typeof rawImg === 'string') ? rawImg : rawImg.data;
             if (!imageData) return;
-            
+
             btn.textContent = "OK";
             btn.disabled = false;
             btn.style.background = "linear-gradient(135deg, #22c55e, #16a34a)";
@@ -617,7 +425,7 @@ try {
             btn.style.fontWeight = "bold";
             btn.style.boxShadow = "0 0 15px rgba(34, 197, 94, 0.6)";
             btn.style.pointerEvents = "auto";
-            
+
             btn.onclick = async (ev) => {
               ev.preventDefault(); ev.stopPropagation();
               try {
@@ -633,9 +441,8 @@ try {
                 btn.style.pointerEvents = "";
                 btn.disabled = false;
                 btn.onclick = originalOnClick;
-                // Bấm OK copy xong là XÓA NGAY LẬP TỨC KHỎI KHO EXTENSION
                 chrome.storage.local.remove([imgKey]);
-              } catch (err) { 
+              } catch (err) {
                 SapoAuto_v1.utils.toast("❌ Lỗi copy: " + err.message, "error");
               }
             };
@@ -643,8 +450,8 @@ try {
         }
       },
 
-      applySavedState(btn, serial, originalText, originalOnClick, btnType = 'luan') {
-        const specificKey = `sa_res_${btnType}_${serial}`;
+      applySavedState(btn, serial, originalText = "DAMBC", originalOnClick) {
+        const specificKey = `sa_res_dambc_${serial}`;
         if (typeof chrome !== "undefined" && chrome?.storage?.local) {
           chrome.storage.local.get([specificKey], (res) => {
             const savedStr = res?.[specificKey];
@@ -663,114 +470,100 @@ try {
               btn.disabled = false;
               btn.classList.remove("sa-ctx-locked");
               btn.style.opacity = "1";
-              if (saved.type === 'business') {
-                 btn.style.background = "linear-gradient(135deg, #0084ff, #00c6ff)";
-                 btn.style.boxShadow = "0 0 15px rgba(0, 132, 255, 0.6)";
-              } else if (saved.type === 'claude') {
-                 btn.style.background = "linear-gradient(135deg, #22c55e, #16a34a)";
-                 btn.style.boxShadow = "0 0 15px rgba(34, 197, 94, 0.6)";
-              } else {
-                 btn.style.background = "linear-gradient(135deg, #f59e0b, #d97706)";
-                 btn.style.boxShadow = "0 0 15px rgba(245, 158, 11, 0.6)";
-              }
               btn.style.color = "white";
+
+              if (saved.type === 'business') {
+                btn.style.background = "linear-gradient(135deg, #0084ff, #00c6ff)";
+                btn.style.boxShadow = "0 0 15px rgba(0, 132, 255, 0.6)";
+                btn.title = "Bấm để Copy bài viết lại & mở Facebook Business";
+              } else if (saved.type === 'claude') {
+                btn.style.background = "linear-gradient(135deg, #22c55e, #16a34a)";
+                btn.style.boxShadow = "0 0 15px rgba(34, 197, 94, 0.6)";
+                btn.title = "Bấm để Copy bài luận gốc Bước 1 & mở Claude";
+              } else {
+                btn.style.background = "linear-gradient(135deg, #f59e0b, #d97706)";
+                btn.style.boxShadow = "0 0 15px rgba(245, 158, 11, 0.6)";
+                btn.title = "Bấm để Copy quẻ + câu hỏi + hồ sơ & mở Gemini";
+              }
+
               btn.onclick = async (e) => {
-                 e.stopPropagation(); e.preventDefault();
-                 try {
-                   await navigator.clipboard.writeText(saved.content);
-                   if (saved.type === 'business') {
-                     SapoAuto_v1.utils.toast(`📋 Đã copy bài viết lại (${saved.model || 'Gemini'}) & mở Facebook Business...`, "success");
-                     // Thử click nút FB Messenger trực tiếp trong frame nếu có
-                     let clickedDirectly = false;
-                     try {
-                       const fbBtn = document.querySelector('span.direct-messenger-fb');
-                       if (fbBtn && fbBtn.offsetWidth > 0) {
-                         const key = Object.keys(fbBtn).find(k => k.startsWith('__reactProps$') || k.startsWith('__reactEventHandlers$'));
-                         let reactClicked = false;
-                         if (key && fbBtn[key] && typeof fbBtn[key].onClick === 'function') {
-                           try {
-                             fbBtn[key].onClick({ preventDefault: () => {}, stopPropagation: () => {}, nativeEvent: new MouseEvent('click', { bubbles: true }) });
-                             reactClicked = true;
-                           } catch(e) {}
-                         }
-                         if (!reactClicked) {
-                           fbBtn.click();
-                         }
-                         clickedDirectly = true;
-                       }
-                     } catch(fbe) {}
-                     if (!clickedDirectly && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
-                       chrome.runtime.sendMessage({ 
-                         action: 'openBusinessChat',
-                         conversationId: SapoAuto_v1.utils.getActiveConversationId()
-                       });
-                     }
-                   } else {
-                     const popupAction = (saved.type === 'claude') ? 'openClaudeDirectPopup' : 'openGeminiPopup';
-                     const toastMsg = (saved.type === 'claude')
-                       ? `📋 Đã copy bài luận (${saved.model || ''}) và mở Claude...`
-                       : `📋 Đã copy quẻ thô và mở Gemini...`;
-                     SapoAuto_v1.utils.toast(toastMsg, "success");
-                     if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
-                       chrome.runtime.sendMessage({ 
-                         action: popupAction,
-                         conversationId: SapoAuto_v1.utils.getActiveConversationId()
-                       });
-                     }
-                   }
-                   const sameSel = (btnType === 'chu')
-                     ? `.btn-c-only[data-serial="${serial}"], .btn-txt-only[data-serial="${serial}"]`
-                     : `.btn-c[data-serial="${serial}"], .btn-txt[data-serial="${serial}"]`;
-                   const restoreLabel = originalText || (btnType === 'chu' ? "Khác" : "Gemini");
-                   const sameBtns = document.querySelectorAll(sameSel);
-                   const targets = sameBtns.length > 0 ? Array.from(sameBtns) : [btn];
-                   targets.forEach(b => {
-                     b.textContent = restoreLabel;
-                     b.style.background = "";
-                     b.style.color = "";
-                     b.style.boxShadow = "";
-                     b.disabled = false;
-                     if (b._origOnClick) {
-                       b.onclick = b._origOnClick;
-                     } else if (typeof originalOnClick === 'function') {
-                       b.onclick = originalOnClick;
-                     }
-                   });
-                   // Bấm Copy xong là XÓA NGAY LẬP TỨC KHỎI KHO EXTENSION
-                   chrome.storage.local.remove([specificKey]);
-                   // Đồng bộ lại trạng thái nếu nút còn lại đang chạy ngầm + trạng thái mở khóa ngữ cảnh
-                   targets.forEach(b => {
-                     SapoAuto_v1.ui.applyRunningState(b, serial, btnType);
-                   });
-                   SapoAuto_v1.ui.syncContextUi(serial, SapoAuto_v1.utils.getActiveConversationId());
-                 } catch (err) {
-                   SapoAuto_v1.utils.toast("❌ Lỗi copy: " + err.message, "error");
-                 }
+                e.stopPropagation(); e.preventDefault();
+                try {
+                  await navigator.clipboard.writeText(saved.content);
+                  if (saved.type === 'business') {
+                    SapoAuto_v1.utils.toast("📋 Đã copy bài viết lại & mở Facebook Business...", "success");
+                    let clickedDirectly = false;
+                    try {
+                      const fbBtn = document.querySelector('span.direct-messenger-fb');
+                      if (fbBtn && fbBtn.offsetWidth > 0) {
+                        const key = Object.keys(fbBtn).find(k => k.startsWith('__reactProps$') || k.startsWith('__reactEventHandlers$'));
+                        let reactClicked = false;
+                        if (key && fbBtn[key] && typeof fbBtn[key].onClick === 'function') {
+                          try {
+                            fbBtn[key].onClick({ preventDefault: () => {}, stopPropagation: () => {}, nativeEvent: new MouseEvent('click', { bubbles: true }) });
+                            reactClicked = true;
+                          } catch (e2) {}
+                        }
+                        if (!reactClicked) fbBtn.click();
+                        clickedDirectly = true;
+                      }
+                    } catch (fbe) {}
+                    if (!clickedDirectly && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+                      chrome.runtime.sendMessage({
+                        action: 'openBusinessChat',
+                        conversationId: SapoAuto_v1.utils.getActiveConversationId()
+                      });
+                    }
+                  } else if (saved.type === 'claude') {
+                    SapoAuto_v1.utils.toast("📋 Đã copy bài luận gốc Bước 1 & mở Claude...", "success");
+                    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+                      chrome.runtime.sendMessage({
+                        action: 'openClaudeDirectPopup',
+                        conversationId: SapoAuto_v1.utils.getActiveConversationId()
+                      });
+                    }
+                  } else {
+                    SapoAuto_v1.utils.toast("📋 Đã copy quẻ + hồ sơ và mở Gemini...", "success");
+                    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+                      chrome.runtime.sendMessage({ action: 'openGeminiManualPopup' });
+                    }
+                  }
+
+                  const sameBtns = SapoAuto_v1.ui._dambcBtnsForSerial(serial);
+                  const targets = sameBtns.length > 0 ? sameBtns : [btn];
+                  targets.forEach(b => {
+                    b.textContent = originalText || "DAMBC";
+                    b.style.background = "";
+                    b.style.color = "";
+                    b.style.boxShadow = "";
+                    b.disabled = false;
+                    b.removeAttribute("title");
+                    if (b._origOnClick) b.onclick = b._origOnClick;
+                    else if (typeof originalOnClick === 'function') b.onclick = originalOnClick;
+                  });
+                  chrome.storage.local.remove([specificKey]);
+                  SapoAuto_v1.ui.syncContextUi(serial, SapoAuto_v1.utils.getActiveConversationId());
+                } catch (err) {
+                  SapoAuto_v1.utils.toast("❌ Lỗi copy: " + err.message, "error");
+                }
               };
-            } catch(e) {}
+            } catch (e) {}
           });
         }
       },
 
-      applyRunningState(btn, serial, btnType = 'luan') {
+      applyRunningState(btn, serial) {
         try {
           if (typeof chrome !== "undefined" && chrome?.storage?.local) {
             chrome.storage.local.get(["sa_running_" + serial], (res) => {
-              const run = res?.[("sa_running_" + serial)];
-              if (run && run.startTime && (Date.now() - run.startTime < 370000)) {
+              const run = res?.["sa_running_" + serial];
+              if (run && run.startTime && (Date.now() - run.startTime < DAMBC_RUNNING_TTL_MS)) {
                 if (SapoAuto_v1.STATE?.activePorts && !SapoAuto_v1.STATE.activePorts.has(serial)) {
                   SapoAuto_v1.utils.startKeepAlivePort(serial);
                 }
-                if (run.triggerSource === btnType) {
-                  btn.textContent = "⌛...";
-                  btn.disabled = true;
-                  btn.style.opacity = "1";
-                } else {
-                  // Khóa tương hỗ nút còn lại trên cùng quẻ (kể cả khi đang là nút Copy)
-                  btn.disabled = true;
-                  btn.style.opacity = "0.5";
-                  btn.title = "Quẻ đang được luận ở nút còn lại, tạm khóa...";
-                }
+                btn.textContent = "⌛...";
+                btn.disabled = true;
+                btn.style.opacity = "1";
               } else {
                 if (run) chrome.storage.local.remove("sa_running_" + serial);
                 if (btn.textContent !== "⌛...") {
@@ -783,16 +576,38 @@ try {
               }
             });
           }
-        } catch(e) {}
+        } catch (e) {}
+      },
+
+      ICONS: {
+        scan: '<svg class="sa-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/></svg>',
+        file: '<svg class="sa-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13H8"/><path d="M16 17H8"/><path d="M16 13h-2"/></svg>',
+        refresh: '<svg class="sa-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>',
+        clock: '<svg class="sa-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+        copy: '<svg class="sa-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="13" height="13" x="9" y="9" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+        check: '<svg class="sa-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+        alert: '<svg class="sa-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',
+        close: '<svg class="sa-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
+        loader: '<svg class="sa-ico sa-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>'
+      },
+
+      setIconLabel(el, iconKey, label) {
+        const svg = SapoAuto_v1.ui.ICONS[iconKey] || "";
+        el.innerHTML = svg + (label ? '<span class="sa-btn-txt"></span>' : '');
+        if (label) {
+          const sp = el.querySelector('.sa-btn-txt');
+          if (sp) sp.textContent = label;
+        }
       },
 
       createContextButton(serial, convId, btnClass, stopAllFn) {
         const self = SapoAuto_v1;
         const btn = document.createElement("button");
+        btn.type = "button";
         btn.className = `${btnClass} btn-ctx`;
         btn.dataset.serial = serial;
         btn.dataset.convId = convId;
-        btn.textContent = "📋 Hồ sơ";
+        self.ui.setIconLabel(btn, "file", "Hồ sơ");
         btn.title = "Bấm để quét tin nhắn & tổng hợp Hồ sơ ngữ cảnh";
         if (stopAllFn) {
           btn.onmousedown = stopAllFn;
@@ -811,12 +626,13 @@ try {
       createResetHistButton(serial, convId, btnClass, stopAllFn) {
         const self = SapoAuto_v1;
         const btn = document.createElement("button");
+        btn.type = "button";
         btn.className = `${btnClass} btn-reset-hist`;
         btn.dataset.serial = serial;
         btn.dataset.convId = convId;
-        btn.textContent = "🔄";
-        btn.title = "Xóa ngữ cảnh cũ (hoặc bỏ qua lấy HS) & mở khóa Gemini/Khác";
-        btn.style.cssText = "min-width:22px;max-width:22px;padding:2px;font-size:11px;opacity:0.6;";
+        btn.innerHTML = self.ui.ICONS.refresh;
+        btn.setAttribute("aria-label", "Xóa ngữ cảnh cũ và mở khóa DAMBC");
+        btn.title = "Xóa ngữ cảnh cũ (hoặc bỏ qua lấy HS) & mở khóa DAMBC";
         if (stopAllFn) {
           btn.onmousedown = stopAllFn;
           btn.onmouseup = stopAllFn;
@@ -835,25 +651,18 @@ try {
 
           const resetBtns = document.querySelectorAll(`.btn-reset-hist[data-serial="${serial}"]`);
           const ctxBtns = document.querySelectorAll(`.btn-ctx[data-serial="${serial}"]`);
-          const aiBtns = document.querySelectorAll(
-            `.btn-c[data-serial="${serial}"], .btn-txt[data-serial="${serial}"], .btn-c-only[data-serial="${serial}"], .btn-txt-only[data-serial="${serial}"]`
-          );
+          const aiBtns = self.ui._dambcBtnsForSerial(serial);
 
           resetBtns.forEach(b => {
             b.disabled = true;
-            b.textContent = "⏳";
-            b.style.opacity = "1";
+            b.dataset.resetting = "1";
+            b.classList.add("is-spinning");
           });
-          ctxBtns.forEach(b => {
-            b.disabled = true;
-            b.style.opacity = "0.5";
-          });
+          ctxBtns.forEach(b => { b.disabled = true; });
           aiBtns.forEach(b => {
             if (b.textContent !== "Copy") {
               b.classList.add("sa-ctx-locked");
-              if (b.textContent !== "⌛...") {
-                b.title = "🔒 Đang xóa ngữ cảnh trên Sheet, vui lòng đợi...";
-              }
+              if (b.textContent !== "⌛...") b.title = "🔒 Đang xóa ngữ cảnh trên Sheet, vui lòng đợi...";
             }
           });
 
@@ -869,12 +678,12 @@ try {
                 }, resolve);
               });
             }
-            self.utils.toast("🔄 Đã xóa ngữ cảnh trên Sheet & mở khóa Gemini/Khác để luận mới!", "success");
+            self.utils.toast("🔄 Đã xóa ngữ cảnh trên Sheet & mở khóa DAMBC để luận mới!", "success");
           } finally {
             resetBtns.forEach(b => {
               b.disabled = false;
-              b.textContent = "🔄";
-              b.style.opacity = "0.6";
+              delete b.dataset.resetting;
+              b.classList.remove("is-spinning");
             });
             self.ui.syncContextUi(serial, cId);
           }
@@ -895,9 +704,7 @@ try {
           .filter(b => !b.dataset.convId || b.dataset.convId === activeConvId);
         const resetBtns = Array.from(document.querySelectorAll(`.btn-reset-hist[data-serial="${serial}"]`))
           .filter(b => !b.dataset.convId || b.dataset.convId === activeConvId);
-        const aiBtns = Array.from(document.querySelectorAll(
-          `.btn-c[data-serial="${serial}"], .btn-txt[data-serial="${serial}"], .btn-c-only[data-serial="${serial}"], .btn-txt-only[data-serial="${serial}"]`
-        ));
+        const aiBtns = self.ui._dambcBtnsForSerial(serial);
 
         if (typeof chrome === "undefined" || !chrome?.storage?.local) return;
 
@@ -921,39 +728,29 @@ try {
           }
 
           resetBtns.forEach(b => {
-            if (isRunning) {
-              if (b.textContent !== "⏳") {
-                b.disabled = true;
-                b.style.opacity = "0.3";
-              }
-            } else if (b.textContent !== "⏳") {
-              b.disabled = false;
-              b.style.opacity = "0.6";
-            }
+            if (b.dataset.resetting === "1") return;
+            b.disabled = isRunning;
           });
 
-          // 1. Cập nhật khóa/mở khóa cho 2 nút Gemini & Khác (nếu đang là nút Copy kết quả cũ thì không khóa)
           aiBtns.forEach(b => {
             if (!isUnlocked && b.textContent !== "Copy") {
               b.classList.add("sa-ctx-locked");
-              b.title = "🔒 Bấm nút 📋 lấy Hồ sơ ngữ cảnh trước khi luận!";
+              b.title = "🔒 Bấm nút Hồ sơ ngữ cảnh trước khi luận DAMBC!";
             } else {
               b.classList.remove("sa-ctx-locked");
-              if (b.title && b.title.startsWith("🔒")) {
-                b.removeAttribute("title");
-              }
+              if (b.title && b.title.startsWith("🔒")) b.removeAttribute("title");
             }
           });
 
-          // 2. Cập nhật giao diện & onclick cho nút 📋
           ctxBtns.forEach(ctxBtn => {
             ctxBtn.classList.remove("sa-ctx-ready", "sa-ctx-warn", "sa-ctx-new", "sa-ctx-running");
             ctxBtn.style.background = "";
             ctxBtn.style.color = "";
             ctxBtn.style.boxShadow = "";
+            ctxBtn.style.opacity = "";
 
             if (isRunning) {
-              ctxBtn.textContent = "⏳ HS...";
+              self.ui.setIconLabel(ctxBtn, "loader", "Đang lấy HS...");
               ctxBtn.disabled = true;
               ctxBtn.classList.add("sa-ctx-running");
               ctxBtn.title = "Đang tải tin nhắn & tổng hợp hồ sơ ngữ cảnh...";
@@ -977,13 +774,14 @@ try {
               if (wordCount > 0) metaParts.push(`${wordCount} từ`);
               if (shortT) metaParts.push(shortT);
               const metaStr = metaParts.length ? ` (${metaParts.join(' • ')})` : '';
-              ctxBtn.textContent = (isFallback ? "⚠️ Copy HS cũ" : (isTruncated ? "⚠️ Copy HS" : "📋 Copy HS")) + metaStr;
+              const labelTxt = (isFallback ? "Copy HS cũ" : "Copy HS") + metaStr;
+              self.ui.setIconLabel(ctxBtn, (isFallback || isTruncated) ? "alert" : "copy", labelTxt);
               ctxBtn.classList.add((isFallback || isTruncated) ? "sa-ctx-warn" : "sa-ctx-ready");
               ctxBtn.title = isFallback
                 ? `Tạo mới lỗi (${ctxData.error || 'API'}) -> Bấm copy bản cũ trên Sheet (${wordCount} từ${ctxData.time ? ` • ${ctxData.time}` : ''})`
                 : (isTruncated
-                  ? `⚠️ Hồ sơ có thể bị cắt đoạn (${truncReason}) — ${wordCount} từ${ctxData.time ? ` • ${ctxData.time}` : ''}. Bấm để Copy kiểm tra hoặc bấm 🔄/📋 lấy lại.`
-                  : `${wordCount} từ — Cập nhật: ${ctxData.time || shortT || 'mới nhất'} — Bấm để Copy Hồ sơ ngữ cảnh (dán vào Gemini web). Gemini/Khác đã mở khóa!`);
+                  ? `⚠️ Hồ sơ có thể bị cắt đoạn (${truncReason}) — ${wordCount} từ${ctxData.time ? ` • ${ctxData.time}` : ''}. Bấm để Copy kiểm tra hoặc bấm lấy lại.`
+                  : `${wordCount} từ — Cập nhật: ${ctxData.time || shortT || 'mới nhất'} — Bấm để Copy Hồ sơ. DAMBC đã mở khóa!`);
               ctxBtn.onclick = async (e) => {
                 e.stopPropagation(); e.preventDefault();
                 try {
@@ -1000,7 +798,7 @@ try {
             }
 
             if (hasValidCtx && ctxData.type === 'new_customer') {
-              ctxBtn.textContent = "✅ Khách mới";
+              self.ui.setIconLabel(ctxBtn, "check", "Khách mới");
               ctxBtn.classList.add("sa-ctx-new");
               ctxBtn.title = "Đoạn chat chưa có tin nhắn chữ. Bấm lại để quét lại nếu cần.";
               ctxBtn.onclick = (e) => {
@@ -1011,7 +809,7 @@ try {
             }
 
             if (hasValidCtx && ctxData.type === 'error_no_old') {
-              ctxBtn.textContent = "⚠️ Lỗi HS";
+              self.ui.setIconLabel(ctxBtn, "alert", "Lỗi HS");
               ctxBtn.classList.add("sa-ctx-warn");
               ctxBtn.title = `Lỗi lấy HS (${ctxData.error || 'mạng'}). Bấm để thử lại.`;
               ctxBtn.onclick = (e) => {
@@ -1021,8 +819,7 @@ try {
               return;
             }
 
-            // Trạng thái tĩnh mặc định: không tự gọi Google Sheet khi mở đoạn chat
-            ctxBtn.textContent = "📋 Hồ sơ";
+            self.ui.setIconLabel(ctxBtn, "file", "Hồ sơ");
             ctxBtn.title = "Bấm để quét tin nhắn & tổng hợp Hồ sơ ngữ cảnh";
             ctxBtn.onclick = (e) => {
               e.stopPropagation(); e.preventDefault();
@@ -1033,42 +830,60 @@ try {
       },
 
       isTarget(img) {
-        const self = SapoAuto_v1;
-        if (!img || img.tagName !== "IMG" || img.getAttribute("data-sapo-v1")) return false;
+        if (!img) return false;
+        const mark = img.getAttribute("data-sapo-v1");
+        if (mark === "active") return false;
+        if (mark === "skip" && img.dataset.sapoSkipSrc === (img.src || "")) return false;
+
+        const markSkip = () => {
+          img.setAttribute("data-sapo-v1", "skip");
+          img.dataset.sapoSkipSrc = img.src || "";
+          return false;
+        };
+
+        const meta = ((img.alt || "") + " " + (img.className || "") + " " + (img.src || "")).toLowerCase();
+        if (SapoAuto_v1.CONFIG.SKIP_W.some(w => meta.includes(w))) return markSkip();
         if (!img.complete || img.naturalWidth === 0) return false;
 
-        const rect = img.getBoundingClientRect();
-        const style = getComputedStyle(img);
-
-        // Ngưỡng 75x75 theo yêu cầu
-        if (rect.width < 75 || rect.height < 75 || style.display === "none" || style.visibility === "hidden" || style.borderRadius === "50%") return false;
-
-        const src = (img.src || "").toLowerCase();
-        const isSkip = self.CONFIG.SKIP_W.find(s => src.includes(s) || (img.className || "").toLowerCase().includes(s));
-        if (isSkip) return false;
-
-        // Chỉ ưu tiên phía Khách hàng
-        let el = img;
-        let side = null;
-        for (let i = 0; i < 10 && el && el !== document.body; i++) {
-          const c = (el.className || "").toLowerCase();
-          if (c.includes("right") || c.includes("sent") || c.includes("msg-out") || c.includes("outgoing") || c.includes("me")) {
-            side = "shop"; break;
+        let inChatMsg = false;
+        let listContainer = null;
+        let el = img.parentElement;
+        for (let i = 0; i < 14 && el && el !== document.body; i++) {
+          const cls = (typeof el.className === "string" ? el.className : "").toLowerCase();
+          if (!inChatMsg && (cls.includes("dialogue-message") || cls.includes("msg-content") || cls.includes("message-list") || cls.includes("content-text"))) {
+            inChatMsg = true;
           }
-          if (c.includes("left") || c.includes("received") || c.includes("msg-in") || c.includes("incoming") || c.includes("customer")) {
-            side = "customer"; break;
+          if (!listContainer && (cls.includes("message-list") || cls.includes("dialogue-list") || cls.includes("conversation-content") || cls.includes("chat-content"))) {
+            listContainer = el;
           }
           el = el.parentElement;
         }
-        return side === "customer";
+        if (!inChatMsg) return markSkip();
+
+        // Loại bỏ toàn bộ ảnh do Shop / nhân viên tự gửi (bong bóng bên phải)
+        if (SapoAuto_v1.textScan.isBubble(img)) return markSkip();
+
+        const rect = img.getBoundingClientRect();
+        const style = window.getComputedStyle(img);
+        if (style.display === "none" || style.visibility === "hidden" || rect.width === 0 || rect.height === 0) return false;
+        if (rect.width < 75 || rect.height < 75 || style.borderRadius === "50%") return markSkip();
+
+        // Dự phòng theo vị trí thực tế trong khung chat: ảnh căn phải (Shop gửi) có khoảng trống bên trái lớn hơn nhiều bên phải
+        const hostEl = listContainer || img.closest('[class*="dialogue"], [class*="chat"], [class*="message"]')?.parentElement;
+        if (hostEl) {
+          const hostRect = hostEl.getBoundingClientRect();
+          if (hostRect.width >= 300) {
+            const leftGap = rect.left - hostRect.left;
+            const rightGap = hostRect.right - rect.right;
+            if (leftGap > 140 && leftGap > rightGap + 60) return markSkip();
+          }
+        }
+        return true;
       },
 
-      // Đồng bộ vị trí Badge dựa trên ảnh thực tế (Body Injection)
       sync(img, badge) {
-        if (!img || !badge) return;
-        if (badge._pinned) return; // Đã kéo thủ công → không auto-sync
+        if (badge._pinned) return;
         const rect = img.getBoundingClientRect();
-        // Nếu ảnh bị ẩn đi thì ẩn Badge
         if (rect.width === 0 || rect.top < 0 || rect.top > window.innerHeight) {
           badge.style.opacity = "0";
           badge.style.pointerEvents = "none";
@@ -1078,53 +893,52 @@ try {
         badge.style.pointerEvents = "auto";
         badge.style.position = "absolute";
         badge.style.top = (window.scrollY + rect.top) + "px";
-        const width = badge.offsetWidth || 298;
+        const badgeW = badge.offsetWidth || 298;
         const rawLeft = window.scrollX + rect.left + rect.width + 8;
-        const maxLeft = Math.max(8, window.scrollX + window.innerWidth - width - 12);
+        const maxLeft = Math.max(8, window.scrollX + window.innerWidth - badgeW - 12);
         badge.style.left = Math.min(rawLeft, maxLeft) + "px";
       },
 
       inject(img) {
         const self = SapoAuto_v1;
-        
-        // Tránh tiêm đống lần (Dùng MAP kiểm soát)
         if (self.STATE.activeBadges.has(img)) return;
-
         img.setAttribute("data-sapo-v1", "active");
 
         const badge = document.createElement("div");
         badge.className = "sapo-order-badge-vertical";
         badge.title = "Kéo để di chuyển";
-        
-        // stopAll cho các nút con
-        const stopAll = (e) => { e.stopPropagation(); if(e.stopImmediatePropagation) e.stopImmediatePropagation(); };
 
-        // NEW: Manual Serial Entry UI + OCR Scan Button
+        const stopAll = (e) => {
+          e.stopPropagation();
+          if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+        };
+
         const inputWrapper = document.createElement("div");
         inputWrapper.className = "sa-serial-input-wrapper";
-        
+
         const inputRow = document.createElement("div");
-        inputRow.style.cssText = "display:flex;gap:3px;align-items:center;";
+        inputRow.className = "sa-serial-pill";
 
         const input = document.createElement("input");
         input.className = "sa-serial-input";
         input.placeholder = "Seri...";
         input.title = "Nhập seri và Enter";
+        input.setAttribute("aria-label", "Nhập số seri");
         input.onclick = stopAll;
         input.onmousedown = stopAll;
         input.onmouseup = stopAll;
 
-        // NÚT QUÉT SERI (OCR) — chỉ hiện khi có API key
         const scanBtn = document.createElement("button");
+        scanBtn.type = "button";
         scanBtn.className = "sa-scan-btn";
-        scanBtn.textContent = "🔍";
+        scanBtn.innerHTML = self.ui.ICONS.scan;
+        scanBtn.setAttribute("aria-label", "Quét seri tự động bằng AI");
         scanBtn.title = "Quét seri tự động (Gemini AI)";
         scanBtn.style.display = self.aiService.isReady() ? "inline-flex" : "none";
         scanBtn.onclick = async (e) => {
           stopAll(e);
           if (scanBtn.classList.contains("scanning")) return;
           scanBtn.classList.add("scanning");
-          scanBtn.textContent = "";
           self.utils.toast("🔍 Đang quét seri...", "info");
           try {
             const serial = await self.aiService.scanSerial(img.src);
@@ -1137,10 +951,8 @@ try {
             }
           } catch (err) {
             self.utils.toast("❌ Lỗi quét: " + err.message, "error");
-            console.error("[SA] OCR Error:", err);
           } finally {
             scanBtn.classList.remove("scanning");
-            scanBtn.textContent = "🔍";
           }
         };
         scanBtn.onmousedown = stopAll;
@@ -1165,18 +977,15 @@ try {
           actionGroup.style.display = "flex";
           actionGroup.innerHTML = "";
 
-          // Lưu seri vào storage theo đúng ảnh này (chỉ lưu mới, không reset giờ hết hạn khi restore)
-          if (!isRestore) {
-            self.storage.save(img.src, val);
-          }
+          if (!isRestore) self.storage.save(img.src, val);
 
-          // Hàng 1: Seri (trái) + Hủy (phải)
           const headerRow = document.createElement("div");
           headerRow.className = "sa-card-header";
 
           const label = document.createElement("span");
           label.className = "sa-serial-val" + (isAuto ? " auto-detected" : "");
-          label.textContent = val;
+          self.ui.setIconLabel(label, "copy", val);
+          label.title = "Bấm để copy số seri";
           label.onclick = (e) => {
             stopAll(e);
             navigator.clipboard.writeText(val);
@@ -1185,23 +994,26 @@ try {
           headerRow.appendChild(label);
 
           const btnX = document.createElement("button");
+          btnX.type = "button";
           btnX.className = "sa-mini-btn btn-x";
-          btnX.textContent = "✕ Hủy";
+          btnX.innerHTML = self.ui.ICONS.close;
+          btnX.setAttribute("aria-label", "Đóng thẻ seri");
+          btnX.title = "Hủy & nhập lại seri";
           btnX.onclick = (e) => { stopAll(e); self.storage.clear(img.src); showInput(); };
           btnX.onmousedown = stopAll; btnX.onmouseup = stopAll;
           headerRow.appendChild(btnX);
           actionGroup.appendChild(headerRow);
 
-          // Hàng 2: Datetime picker trong action group
           const pad = n => String(n).padStart(2, "0");
           const now = new Date();
-          const localNow = `${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+          const localNow = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
           const dtWrap = document.createElement("span");
           dtWrap.className = "sa-dt-wrap";
           const dtIcon = document.createElement("span");
           dtIcon.className = "sa-dt-icon";
-          dtIcon.textContent = "🕐";
+          dtIcon.innerHTML = self.ui.ICONS.clock;
           dtWrap.appendChild(dtIcon);
+
           const dtPicker = document.createElement("input");
           dtPicker.type = "datetime-local";
           dtPicker.className = "sa-dt-input";
@@ -1233,7 +1045,6 @@ try {
           const getPickerDate = () => dtPicker.value ? new Date(dtPicker.value) : null;
           const getPickerTz = () => tzSelect.value || "+07:00";
 
-          // Hàng 3: Ô nhập câu hỏi
           const questionInput = document.createElement("input");
           questionInput.type = "text";
           questionInput.className = "sa-question-input";
@@ -1247,7 +1058,7 @@ try {
 
           const activeConvId = self.utils.getActiveConversationId();
 
-          // Hàng 4a: Nút công cụ (Ảnh + Hồ sơ + 🔄)
+          // Hàng 4a: Ảnh + Hồ sơ + 🔄
           const toolsRow = document.createElement("div");
           toolsRow.className = "sa-card-tools";
 
@@ -1267,29 +1078,23 @@ try {
           toolsRow.appendChild(btnResetHist);
           actionGroup.appendChild(toolsRow);
 
-          // Hàng 4b: 2 nút Luận chính (50/50)
+          // Hàng 4b: 1 nút duy nhất DAMBC
           const aiRow = document.createElement("div");
           aiRow.className = "sa-card-ai";
 
-          const btnC = document.createElement("button");
-          btnC.className = "sa-mini-btn btn-c";
-          btnC.dataset.serial = val;
-          btnC.textContent = "Gemini";
-          btnC.onclick = (e) => { stopAll(e); self.textScan.runPopup(val, btnC, getPickerDate(), questionInput.value.trim(), questionInput, 'luan', getPickerTz()); };
-          btnC.onmousedown = stopAll; btnC.onmouseup = stopAll;
-          self.ui.applySavedState(btnC, val, "Gemini", btnC.onclick, 'luan');
-          self.ui.applyRunningState(btnC, val, 'luan');
-          aiRow.appendChild(btnC);
+          const btnDambc = document.createElement("button");
+          btnDambc.className = "sa-mini-btn btn-dambc";
+          btnDambc.dataset.serial = val;
+          btnDambc.textContent = "DAMBC";
+          btnDambc.onclick = (e) => {
+            stopAll(e);
+            self.textScan.runDambc(val, btnDambc, getPickerDate(), questionInput.value.trim(), getPickerTz());
+          };
+          btnDambc.onmousedown = stopAll; btnDambc.onmouseup = stopAll;
+          self.ui.applySavedState(btnDambc, val, "DAMBC", btnDambc.onclick);
+          self.ui.applyRunningState(btnDambc, val);
+          aiRow.appendChild(btnDambc);
 
-          const btnTxtOnly = document.createElement("button");
-          btnTxtOnly.className = "sa-mini-btn btn-c-only";
-          btnTxtOnly.dataset.serial = val;
-          btnTxtOnly.textContent = "Khác";
-          btnTxtOnly.onclick = (e) => { stopAll(e); self.textScan.runPopup(val, btnTxtOnly, getPickerDate(), questionInput.value.trim(), questionInput, 'chu', getPickerTz()); };
-          btnTxtOnly.onmousedown = stopAll; btnTxtOnly.onmouseup = stopAll;
-          self.ui.applySavedState(btnTxtOnly, val, "Khác", btnTxtOnly.onclick, 'chu');
-          self.ui.applyRunningState(btnTxtOnly, val, 'chu');
-          aiRow.appendChild(btnTxtOnly);
           actionGroup.appendChild(aiRow);
 
           self.ui.syncContextUi(val, activeConvId);
@@ -1301,11 +1106,8 @@ try {
           if (e.key === "Enter") {
             e.preventDefault();
             const val = input.value.trim().replace(/\D/g, "");
-            if (val.length > 0) {
-              showActions(val, false);
-            } else {
-              self.utils.toast("Vui lòng nhập số seri", "info");
-            }
+            if (val.length > 0) showActions(val, false);
+            else self.utils.toast("Vui lòng nhập số seri", "info");
           }
         };
 
@@ -1315,53 +1117,47 @@ try {
         inputWrapper.appendChild(actionGroup);
         badge.appendChild(inputWrapper);
 
-        // TIÊM VÀO BODY - CƠ CHẾ CÁCH LY THẦN THÁNH
         document.body.appendChild(badge);
         self.STATE.activeBadges.set(img, badge);
         self.ui.sync(img, badge);
 
-        // AUTO-RESTORE: Chỉ restore seri của đúng ảnh này (theo img.src riêng)
         self.storage.load(img.src, (saved) => {
-          if (saved && saved.length > 0) {
-            showActions(saved, false, true);
-          }
+          if (saved && saved.length > 0) showActions(saved, false, true);
         });
       },
 
       injectLegacyGroup(container, serial) {
         const self = SapoAuto_v1;
         const numOnly = serial.replace(/\D/g, "");
-        
-        // Thẻ 3 tầng gọn gàng (chống tràn màn hình)
+
         const card = document.createElement("div");
         card.className = "sa-text-card";
 
-        // Tầng 1: Seri & Thời gian
         const topRow = document.createElement("div");
         topRow.className = "sa-text-top";
 
-        // Datetime picker — giá trị mặc định = hiện tại
         const pad = n => String(n).padStart(2, "0");
         const now = new Date();
-        const localNow = `${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+        const localNow = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
         const getPickerDate = () => dtInput.value ? new Date(dtInput.value) : null;
 
         const label = document.createElement("span");
         label.className = "sa-text-label";
-        label.textContent = "📋 " + numOnly;
-        label.onclick = (e) => {
+        self.ui.setIconLabel(label, "copy", numOnly);
+        label.title = "Bấm để copy số seri";
+        label.onclick = () => {
           navigator.clipboard.writeText(numOnly);
           self.utils.toast("📋 Đã copy seri", "success");
         };
         topRow.appendChild(label);
 
-        // Datetime wrapper
         const dtWrap = document.createElement("span");
         dtWrap.className = "sa-dt-wrap";
         const dtIcon = document.createElement("span");
         dtIcon.className = "sa-dt-icon";
-        dtIcon.textContent = "🕐";
+        dtIcon.innerHTML = self.ui.ICONS.clock;
         dtWrap.appendChild(dtIcon);
+
         const dtInput = document.createElement("input");
         dtInput.type = "datetime-local";
         dtInput.className = "sa-dt-input";
@@ -1393,7 +1189,6 @@ try {
 
         const getPickerTz = () => tzSelect.value || "+07:00";
 
-        // Tầng 2: Ô nhập câu hỏi
         const questionInput = document.createElement("input");
         questionInput.type = "text";
         questionInput.className = "sa-question-input";
@@ -1404,7 +1199,7 @@ try {
         questionInput.onkeydown = (e) => e.stopPropagation();
         card.appendChild(questionInput);
 
-        // Tầng 3: Hàng nút bấm
+        // Hàng nút bấm: Ảnh + Hồ sơ + 🔄 + DAMBC
         const badge = document.createElement("div");
         badge.className = "sa-text-actions";
 
@@ -1420,28 +1215,21 @@ try {
         const btnCtx = self.ui.createContextButton(numOnly, activeConvId, "sa-text-btn");
         badge.appendChild(btnCtx);
 
-        const btnTxt = document.createElement("button");
-        btnTxt.className = "sa-text-btn btn-txt";
-        btnTxt.dataset.serial = numOnly;
-        btnTxt.textContent = "Gemini";
-        btnTxt.onclick = () => self.textScan.runPopup(numOnly, btnTxt, getPickerDate(), questionInput.value.trim(), questionInput, 'luan', getPickerTz());
-        self.ui.applySavedState(btnTxt, numOnly, "Gemini", btnTxt.onclick, 'luan');
-        self.ui.applyRunningState(btnTxt, numOnly, 'luan');
-        badge.appendChild(btnTxt);
-
         const btnResetHist = self.ui.createResetHistButton(numOnly, activeConvId, "sa-text-btn");
         badge.appendChild(btnResetHist);
 
-        const btnTxtOnly = document.createElement("button");
-        btnTxtOnly.className = "sa-text-btn btn-txt-only";
-        btnTxtOnly.dataset.serial = numOnly;
-        btnTxtOnly.textContent = "Khác";
-        btnTxtOnly.onclick = () => self.textScan.runPopup(numOnly, btnTxtOnly, getPickerDate(), questionInput.value.trim(), questionInput, 'chu', getPickerTz());
-        btnTxtOnly.onmousedown = (e) => e.stopPropagation();
-        btnTxtOnly.onmouseup = (e) => e.stopPropagation();
-        self.ui.applySavedState(btnTxtOnly, numOnly, "Khác", btnTxtOnly.onclick, 'chu');
-        self.ui.applyRunningState(btnTxtOnly, numOnly, 'chu');
-        badge.appendChild(btnTxtOnly);
+        const btnDambcTxt = document.createElement("button");
+        btnDambcTxt.className = "sa-text-btn btn-dambc-txt";
+        btnDambcTxt.dataset.serial = numOnly;
+        btnDambcTxt.textContent = "DAMBC";
+        btnDambcTxt.onclick = () => {
+          self.textScan.runDambc(numOnly, btnDambcTxt, getPickerDate(), questionInput.value.trim(), getPickerTz());
+        };
+        btnDambcTxt.onmousedown = (e) => e.stopPropagation();
+        btnDambcTxt.onmouseup = (e) => e.stopPropagation();
+        self.ui.applySavedState(btnDambcTxt, numOnly, "DAMBC", btnDambcTxt.onclick);
+        self.ui.applyRunningState(btnDambcTxt, numOnly);
+        badge.appendChild(btnDambcTxt);
 
         card.appendChild(badge);
         container.appendChild(card);
@@ -1449,20 +1237,28 @@ try {
       }
     },
 
-    // 7. TEXT SCANNING MODULE (MỚI)
     textScan: {
       isBubble(el) {
         if (!el) return false;
         for (let i = 0, cur = el; i < 15 && cur && cur !== document.body; i++, cur = cur.parentElement) {
-          const cls = " " + (cur.className || "").toLowerCase() + " ";
-          // Class chính xác từ Sapo DOM: dialogue-line-content me
+          const rawCls = (typeof cur.className === "string" ? cur.className : "").toLowerCase();
+          const cls = " " + rawCls + " ";
           if (cls.includes(" me ")) return true;
-          // Các pattern khác phòng trường hợp Sapo update UI
-          if (/\s(sent|outgoing|msg-out|message-out|from-me|is-me|bubble-out|staff|agent|owner)\s/.test(cls)) return true;
+          if (/\s(sent|outgoing|msg-out|message-out|from-me|is-me|bubble-out|staff|agent|owner|is-owner|send-by-page|from-page|message-right|dialogue-message-right|dialogue-right|msg-right|align-right|justify-end|flex-end|row-reverse)\s/.test(cls)) return true;
+          if (rawCls.includes("message-right") || rawCls.includes("dialogue-right") || rawCls.includes("from-page") || rawCls.includes("send-by-page") || rawCls.includes("msg-out") || rawCls.includes("outgoing")) return true;
           const st = (cur.getAttribute("style") || "").toLowerCase();
-          if (st.includes("float: right") || st.includes("float:right")) return true;
+          if (st.includes("float: right") || st.includes("float:right") || st.includes("flex-direction: row-reverse") || st.includes("flex-direction:row-reverse") || st.includes("justify-content: flex-end") || st.includes("justify-content:flex-end")) return true;
           const dir = (cur.getAttribute("data-direction") || cur.getAttribute("data-side") || "").toLowerCase();
           if (dir === "out" || dir === "right") return true;
+          // Kiểm tra flex căn phải trực tiếp trên wrapper dòng tin nhắn Sapo
+          if (rawCls.includes("dialogue-message") || rawCls.includes("dialogue-line") || rawCls.includes("message-item")) {
+            try {
+              const cs = window.getComputedStyle(cur);
+              if (cs.flexDirection === "row-reverse" || cs.justifyContent === "flex-end" || cs.alignItems === "flex-end") {
+                return true;
+              }
+            } catch (e) {}
+          }
         }
         return false;
       },
@@ -1470,69 +1266,52 @@ try {
       scan() {
         const self = SapoAuto_v1;
         document.querySelectorAll(".content-text:not([data-sa-v19]), .msg-content:not([data-sa-v19]), .message-text:not([data-sa-v19]), .dialogue-text-content:not([data-sa-v19])").forEach(div => {
-          // CHỐNG LẶP cho các trường hợp element con/cha bị lồng nhau (kiểm tra dataset O(1) trước)
           if (div.dataset.saV19 || div.closest("[data-sa-v19]") || div.querySelector(".sa-group")) return;
-
           if (!/\d{6}/.test(div.textContent || "")) return;
 
           const txt = (div.innerText || "").trim();
           const matches = txt.match(/[a-zA-Z0-9]{0,5}\s?\d{6,12}/gi);
           if (!matches) return;
 
-          // Lọc mã duy nhất và sạch sẽ
           const unique = [...new Set(matches)].map(m => m.replace(/\D/g, "")).filter(m => m.length >= 6);
           if (!unique.length) return;
 
-          // Kiểm tra xem có phải tin nhắn của mình (bên phải) không
-          if (self.textScan.isBubble(div)) { 
-            div.dataset.saV19 = "1"; // Đánh dấu là đã xử lý 
-            return; 
+          if (self.textScan.isBubble(div)) {
+            div.dataset.saV19 = "1";
+            return;
           }
 
-          // CHỐNG RE-CREATE khi Sapo re-render: dùng nội dung text làm key
           const textKey = unique.join("|");
           if (self.STATE.textKeys.has(textKey)) {
-            div.dataset.saV19 = "1"; // Đánh dấu div mới, badge cũ vẫn dùng
+            div.dataset.saV19 = "1";
             return;
           }
           self.STATE.textKeys.add(textKey);
 
-          // Tạo UI theo chuẩn snippet cũ
-          const w = document.createElement("div"); 
+          const w = document.createElement("div");
           w.className = "sa-group";
           w.style.cssText = "position:absolute;z-index:9999;display:flex;flex-direction:column;gap:4px;";
           document.body.appendChild(w);
-
-          // Lưu tham chiếu div cha để sync vị trí và cleanup
           w._sourceDiv = div;
 
-          unique.forEach(s => {
-            // Chèn các nút tính năng vào group
-            self.ui.injectLegacyGroup(w, s);
-          });
+          unique.forEach(s => self.ui.injectLegacyGroup(w, s));
 
           div.dataset.saV19 = "1";
-
-          // FIX BUG FOLLOW TAB: Đăng ký vào map để cleanup khi div cha biến mất
           w._textKey = textKey;
           SapoAuto_v1.STATE.activeTextGroups.set(div, w);
         });
       },
-
-      _cachedKinhDichMd: null,
 
       buildUrl(serial, date, mode, tz = "+07:00") {
         const base = SapoAuto_v1.CONFIG.luchaoUrl || "https://dshc-luc-hao.vercel.app/";
         const u = new URL(base);
         u.searchParams.set("sa_serial", serial);
         u.searchParams.set("sa_mode", mode || "text");
-        if (tz) {
-          u.searchParams.set("tz", tz);
-        }
+        if (tz) u.searchParams.set("tz", tz);
         if (date) {
           const p = n => String(n).padStart(2, "0");
-          u.searchParams.set("sa_date",   `${date.getFullYear()}-${p(date.getMonth()+1)}-${p(date.getDate())}`);
-          u.searchParams.set("sa_hour",   String(date.getHours()));
+          u.searchParams.set("sa_date", `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`);
+          u.searchParams.set("sa_hour", String(date.getHours()));
           u.searchParams.set("sa_minute", String(date.getMinutes()));
         }
         return u.toString();
@@ -1541,52 +1320,43 @@ try {
       async runImage(serial, btn, date, tz = "+07:00") {
         const self = SapoAuto_v1;
         self.utils.toast("⌛ Đang mở cửa sổ lập quẻ...", "info");
-        if (btn) {
-          btn.textContent = "⌛...";
-          btn.disabled = true;
-        }
+        if (btn) { btn.textContent = "⌛..."; btn.disabled = true; }
 
         const url = self.textScan.buildUrl(serial, date, "image", tz);
-        
-        // v1.1: Tạo Popup Tàng hình (Silent Mode)
         const overlay = document.createElement("div");
-        overlay.className = "sa-popup-overlay sa-silent"; // Thêm class sa-silent (Định vị 1x1px ngoài vùng nhìn)
+        overlay.className = "sa-popup-overlay sa-silent";
         const box = document.createElement("div");
         box.className = "sa-popup-box";
         const close = document.createElement("button");
-        close.textContent = "×"; close.className = "sa-popup-close";
+        close.textContent = "×";
+        close.className = "sa-popup-close";
         close.onclick = () => {
           overlay.remove();
-          let curBtn = document.querySelector(`.btn-a[data-serial="${serial}"], .btn-img[data-serial="${serial}"]`) || btn;
+          const curBtn = document.querySelector(`.btn-a[data-serial="${serial}"], .btn-img[data-serial="${serial}"]`) || btn;
           if (curBtn) { curBtn.textContent = "Ảnh"; curBtn.disabled = false; }
         };
-        
+
         const iframe = document.createElement("iframe");
         iframe.src = url;
         iframe.className = "sa-popup-iframe";
-        
+
         box.appendChild(close);
         box.appendChild(iframe);
         overlay.appendChild(box);
         document.body.appendChild(overlay);
 
         let finished = false;
-        let lastStatus = "Đang khởi tạo...";
-
         const handleMsg = async (e) => {
           if (e.data?.type === "SA_STATUS") {
-             lastStatus = e.data.payload;
-             self.utils.toast("⌛ " + lastStatus, "info");
-             return;
+            self.utils.toast("⌛ " + e.data.payload, "info");
+            return;
           }
           if (e.data?.type === "SA_RESULT_READY") {
             finished = true;
             window.removeEventListener("message", handleMsg);
-
-            // Xóa overlay ngay — không cần giữ iframe tàng hình nữa
             overlay.remove();
-            
-            let currentBtn = document.querySelector(`.btn-a[data-serial="${serial}"], .btn-img[data-serial="${serial}"]`);
+
+            const currentBtn = document.querySelector(`.btn-a[data-serial="${serial}"], .btn-img[data-serial="${serial}"]`);
             if (currentBtn) btn = currentBtn;
 
             const imageData = e.data.payload;
@@ -1602,10 +1372,8 @@ try {
             btn.style.fontWeight = "bold";
             btn.style.boxShadow = "0 0 15px rgba(34, 197, 94, 0.6)";
             btn.style.pointerEvents = "auto";
-            
             self.utils.toast("✅ XONG! Bấm OK để lấy ảnh.", "success");
 
-            // Gán onclick trực tiếp — override stopAll cũ, đảm bảo bấm được ngay
             btn.onclick = async (ev) => {
               ev.preventDefault(); ev.stopPropagation();
               try {
@@ -1621,11 +1389,10 @@ try {
                 btn.style.pointerEvents = "";
                 btn.disabled = false;
                 btn.onclick = originalOnclick;
-                // Bấm OK copy xong là XÓA NGAY LẬP TỨC KHỎI KHO EXTENSION
                 if (typeof chrome !== "undefined" && chrome?.storage?.local) {
                   chrome.storage.local.remove([imgKey]);
                 }
-              } catch (err) { 
+              } catch (err) {
                 self.utils.toast("❌ Lỗi copy: " + err.message, "error");
               }
             };
@@ -1633,12 +1400,11 @@ try {
         };
 
         window.addEventListener("message", handleMsg);
-        
         setTimeout(() => {
           if (!finished && document.body.contains(overlay)) {
             self.utils.toast("❌ Quá thời gian tải ảnh.", "error");
             overlay.remove();
-            let currentBtn = document.querySelector(`.btn-a[data-serial="${serial}"], .btn-img[data-serial="${serial}"]`);
+            const currentBtn = document.querySelector(`.btn-a[data-serial="${serial}"], .btn-img[data-serial="${serial}"]`);
             if (currentBtn) { currentBtn.textContent = "Ảnh"; currentBtn.disabled = false; }
           }
         }, 40000);
@@ -1661,9 +1427,7 @@ try {
             return;
           }
           await new Promise(resolve => {
-            chrome.storage.local.set({
-              [runKey]: { startTime: Date.now(), convId, serial }
-            }, resolve);
+            chrome.storage.local.set({ [runKey]: { startTime: Date.now(), convId, serial } }, resolve);
           });
         }
 
@@ -1678,166 +1442,65 @@ try {
         if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
           chrome.runtime.sendMessage({
             action: 'startContextBuild',
-            serial,
-            convId,
-            customerName: capturedCustomerName,
-            sapoToken,
-            tenant
+            serial, convId, customerName: capturedCustomerName, sapoToken, tenant
           });
         }
       },
 
-      async runPopup(serial, btn, date, question = "", inputEl = null, triggerSource = 'luan', tz = "+07:00") {
+      async runDambc(serial, btn, date, question = "", tz = "+07:00") {
         const self = SapoAuto_v1;
-        const originalText = (triggerSource === 'chu') ? "Khác" : "Gemini";
         const convId = self.utils.getActiveConversationId();
 
-        // 0. Kiểm tra đã chạy nút 📋 Ngữ cảnh cho seri này trên máy này chưa
         if (typeof chrome !== "undefined" && chrome?.storage?.local) {
           const unlockKey = `sa_unlock_${convId}_${serial}`;
           const lockCheck = await new Promise(resolve => {
             chrome.storage.local.get([unlockKey], res => resolve(res?.[unlockKey]));
           });
           if (!lockCheck || !lockCheck.unlockedAt || (Date.now() - lockCheck.unlockedAt > 86400000)) {
-            self.utils.toast("🔒 Hãy bấm nút 📋 lấy Hồ sơ ngữ cảnh trước khi luận!", "warning", 3500);
+            self.utils.toast("🔒 Hãy bấm nút 📋 lấy Hồ sơ ngữ cảnh trước khi luận DAMBC!", "warning", 3500);
             document.querySelectorAll(`.btn-ctx[data-serial="${serial}"]`).forEach(el => {
               el.classList.add('sa-ctx-pulse');
               setTimeout(() => el.classList.remove('sa-ctx-pulse'), 1500);
             });
             return;
           }
-        }
 
-        // 1. Kiểm tra chống xung đột (Mutex Lock): Nếu quẻ này đang chạy, không cho kích hoạt tiếp
-        if (typeof chrome !== "undefined" && chrome?.storage?.local) {
           const checkRun = await new Promise(resolve => {
             chrome.storage.local.get(["sa_running_" + serial], res => resolve(res?.["sa_running_" + serial]));
           });
-          if (checkRun && checkRun.startTime && (Date.now() - checkRun.startTime < 370000)) {
-            self.utils.toast(`⏳ [${serial}] Quẻ này đang được luận, vui lòng đợi xong!`, "warning");
+          if (checkRun && checkRun.startTime && (Date.now() - checkRun.startTime < DAMBC_RUNNING_TTL_MS)) {
+            self.utils.toast(`⏳ [${serial}] DAMBC đang chạy, vui lòng đợi xong!`, "warning");
             return;
           }
         }
 
-        // Bắt tên khách hàng NGAY GIÂY PHÚT BẤM NÚT LUẬN (tránh bị lệch khi người dùng đổi tab chat)
         const capturedCustomerName = self.aiService.conversationHistory._getCustomerName();
-        const sameSelector = (triggerSource === 'chu')
-          ? `.btn-c-only[data-serial="${serial}"], .btn-txt-only[data-serial="${serial}"]`
-          : `.btn-c[data-serial="${serial}"], .btn-txt[data-serial="${serial}"]`;
-        const sameBtns = document.querySelectorAll(sameSelector);
-        if (sameBtns.length > 0) {
-          sameBtns.forEach(b => {
-            b.textContent = "⌛...";
-            b.disabled = true;
-            b.style.opacity = "1";
-          });
-        } else if (btn) {
-          btn.textContent = "⌛...";
-          btn.disabled = true;
-          btn.style.opacity = "1";
-        }
-
-        // 2. Khóa tương hỗ nút còn lại trên cùng quẻ để chống người dùng bấm đè 2 nút cùng lúc (kể cả khi đang là nút Copy)
-        const otherSelector = (triggerSource === 'chu')
-          ? `.btn-c[data-serial="${serial}"], .btn-txt[data-serial="${serial}"]`
-          : `.btn-c-only[data-serial="${serial}"], .btn-txt-only[data-serial="${serial}"]`;
-        const otherBtns = document.querySelectorAll(otherSelector);
-        otherBtns.forEach(b => {
+        const sameBtns = self.ui._dambcBtnsForSerial(serial);
+        const targets = sameBtns.length > 0 ? sameBtns : (btn ? [btn] : []);
+        targets.forEach(b => {
+          b.textContent = "⌛...";
           b.disabled = true;
-          b.style.opacity = "0.5";
-          b.title = "Đang luận quẻ, tạm khóa nút này để chống xung đột...";
+          b.style.opacity = "1";
         });
 
-        // Đánh dấu đang chạy ngầm trong kho Extension (kèm timestamp và triggerSource)
-        const runInfo = { startTime: Date.now(), customerName: capturedCustomerName, triggerSource, tz };
+        const runInfo = { startTime: Date.now(), customerName: capturedCustomerName, triggerSource: 'dambc', tz };
         if (typeof chrome !== "undefined" && chrome?.storage?.local) {
           chrome.storage.local.set({ ['sa_running_' + serial]: runInfo });
         }
 
-        const dateObj = date ? { year: date.getFullYear(), month: date.getMonth()+1, day: date.getDate(), hour: date.getHours(), min: date.getMinutes() } : null;
-        const currentModel = (triggerSource === 'chu') ? "Model Phụ" : (self.aiService.model || "Gemini");
+        const dateObj = date
+          ? { year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate(), hour: date.getHours(), min: date.getMinutes() }
+          : null;
 
-        self.utils.toast(`⌛ [${capturedCustomerName || serial}] Đang gọi AI (${currentModel})...`, "info");
-
-        // Mở đường truyền Port giữ nhịp tim trực tiếp với Background (chống Chrome ngủ đông)
+        self.utils.toast(`⌛ [${capturedCustomerName || serial}] Đang khởi chạy DAMBC...`, "info");
         self.utils.startKeepAlivePort(serial);
 
-        // Gửi lệnh xử lý sang Background Service Worker (Không bao giờ bị tắt khi đổi tab hay F5)
         if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
           chrome.runtime.sendMessage({
-            action: 'startAiQue',
-            serial,
-            date: dateObj,
-            tz: tz || "+07:00",
-            question,
-            customerName: capturedCustomerName,
-            conversationId: convId,
-            triggerSource
+            action: 'startDambc',
+            serial, date: dateObj, tz: tz || "+07:00", question,
+            customerName: capturedCustomerName, conversationId: convId
           });
-        }
-      },
-
-      async runPopupTextOnly(serial, btn, date, tz = "+07:00") {
-        const self = SapoAuto_v1;
-        const originalText = "Khác";
-        if (btn) {
-          btn.textContent = "⌛...";
-          btn.disabled = true;
-        }
-        self.utils.toast("⌛ Đang tải dữ liệu quẻ...", "info");
-        
-        try {
-          const base = self.CONFIG.luchaoUrl || "https://dshc-luc-hao.vercel.app/";
-          const baseUrl = base.endsWith('/') ? base : base + '/';
-          let apiUrl = `${baseUrl}api/lap-que?serial=${serial}`;
-          if (tz) {
-            apiUrl += `&tz=${encodeURIComponent(tz)}`;
-          }
-          if (date) {
-            const p = n => String(n).padStart(2, "0");
-            const saDate = `${date.getFullYear()}-${p(date.getMonth()+1)}-${p(date.getDate())}`;
-            const saHour = date.getHours();
-            const saMin = date.getMinutes();
-            apiUrl += `&sa_date=${saDate}&sa_hour=${saHour}&sa_minute=${saMin}`;
-          }
-
-          const controller2 = new AbortController();
-          const timeoutId2 = setTimeout(() => controller2.abort(), 15000);
-          let response;
-          try {
-            response = await fetch(apiUrl, { signal: controller2.signal });
-          } finally {
-            clearTimeout(timeoutId2);
-          }
-
-          if (!response.ok) {
-            throw new Error(`API error: ${response.status}`);
-          }
-
-          const result = await response.json();
-          if (!result.success) {
-            throw new Error(result.error || "Không thể lập quẻ.");
-          }
-
-          let copyText = result.copyText;
-          
-          await navigator.clipboard.writeText(copyText);
-          self.utils.toast("📋 Đã copy và đang mở Gemini...", "success");
-
-          if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
-            chrome.runtime.sendMessage({
-              action: 'openGeminiPopup',
-              conversationId: self.utils.getActiveConversationId()
-            });
-          }
-        } catch (err) {
-          self.utils.toast("❌ Lỗi lập quẻ: " + err.message, "error");
-          console.error("[SapoAuto] API Error:", err);
-        } finally {
-          if (btn) {
-            btn.textContent = originalText;
-            btn.disabled = false;
-          }
         }
       }
     },
@@ -1845,118 +1508,96 @@ try {
     init() {
       const self = SapoAuto_v1;
 
-      // === TỰ ĐỘNG DỌN DẸP SẠCH TOÀN BỘ RÁC CŨ TRONG localStorage ĐỂ TRẢ LẠI 5MB TRỐNG ===
       try {
         Object.keys(localStorage).forEach(k => {
-          if (k.startsWith("sa_")) {
-            localStorage.removeItem(k);
-          }
+          if (k.startsWith("sa_")) localStorage.removeItem(k);
         });
-      } catch(e) {}
+      } catch (e) {}
 
-      // === TIMER TỰ ĐỘNG KHÔI PHỤC NÚT BỊ TREO ⌛ (Kiểm tra mỗi 30 giây, chỉ đọc các key đang hoạt động) ===
+      // Timer khôi phục nút bị treo quá hạn (21 phút cho DAMBC, 3 phút cho Hồ sơ)
       setInterval(() => {
         try {
-          if (typeof chrome !== "undefined" && chrome?.storage?.local) {
-            const serialSet = new Set();
-            const ctxPairs = new Map();
-            const activeConvId = self.utils.getActiveConversationId();
+          if (document.hidden) return;
+          if (typeof chrome === "undefined" || !chrome?.storage?.local) return;
+          const hasActivePort = self.STATE?.activePorts && self.STATE.activePorts.size > 0;
+          const hasRunningBtn = !!document.querySelector('.btn-dambc:disabled, .btn-dambc-txt:disabled, .sa-ctx-running');
+          if (!hasActivePort && !hasRunningBtn) return;
 
-            document.querySelectorAll('[data-serial]').forEach(el => {
-              const s = el.dataset.serial;
-              if (!s) return;
-              serialSet.add(s);
-              const cId = el.dataset.convId || activeConvId;
-              if (cId && cId !== 'default') {
-                ctxPairs.set(`sa_ctx_running_${cId}_${s}`, { convId: cId, serial: s });
-              }
-            });
+          const serialSet = new Set();
+          const ctxPairs = new Map();
+          const activeConvId = self.utils.getActiveConversationId();
 
-            if (self.STATE?.activePorts) {
-              for (const portKey of self.STATE.activePorts.keys()) {
-                if (portKey.startsWith('ctx_')) {
-                  const s = portKey.slice(4);
-                  serialSet.add(s);
-                  if (activeConvId && activeConvId !== 'default') {
-                    ctxPairs.set(`sa_ctx_running_${activeConvId}_${s}`, { convId: activeConvId, serial: s });
-                  }
-                } else {
-                  serialSet.add(portKey);
+          document.querySelectorAll('[data-serial]').forEach(el => {
+            const s = el.dataset.serial;
+            if (!s) return;
+            serialSet.add(s);
+            const cId = el.dataset.convId || activeConvId;
+            if (cId && cId !== 'default') {
+              ctxPairs.set(`sa_ctx_running_${cId}_${s}`, { convId: cId, serial: s });
+            }
+          });
+
+          if (self.STATE?.activePorts) {
+            for (const portKey of self.STATE.activePorts.keys()) {
+              if (portKey.startsWith('ctx_')) {
+                const s = portKey.slice(4);
+                serialSet.add(s);
+                if (activeConvId && activeConvId !== 'default') {
+                  ctxPairs.set(`sa_ctx_running_${activeConvId}_${s}`, { convId: activeConvId, serial: s });
                 }
+              } else {
+                serialSet.add(portKey);
               }
             }
+          }
 
-            const keysToCheck = [];
-            serialSet.forEach(s => keysToCheck.push('sa_running_' + s));
-            ctxPairs.forEach((_, k) => keysToCheck.push(k));
-            if (keysToCheck.length === 0) return;
+          const keysToCheck = [];
+          serialSet.forEach(s => keysToCheck.push('sa_running_' + s));
+          ctxPairs.forEach((_, k) => keysToCheck.push(k));
+          if (keysToCheck.length === 0) return;
 
-            chrome.storage.local.get(keysToCheck, (allData) => {
-              if (!allData) return;
-              Object.keys(allData).forEach(k => {
-                if (k.startsWith("sa_running_")) {
-                  const run = allData[k];
-                  if (!run || !run.startTime || Date.now() - run.startTime > 370000) {
-                    chrome.storage.local.remove(k);
-                    const serial = k.replace("sa_running_", "");
-                    self.utils.stopKeepAlivePort(serial);
-                    const luanBtns = document.querySelectorAll(`.btn-c[data-serial="${serial}"], .btn-txt[data-serial="${serial}"]`);
-                    luanBtns.forEach(b => {
-                      if (b.textContent === "Copy") {
-                        b.disabled = false;
-                        b.style.opacity = "1";
-                        b.removeAttribute("title");
-                      } else {
-                        b.textContent = "Gemini";
-                        b.disabled = false;
-                        b.style.opacity = "1";
-                        b.style.background = "";
-                        b.style.color = "";
-                        b.removeAttribute("title");
-                      }
-                    });
-                    const chuBtns = document.querySelectorAll(`.btn-c-only[data-serial="${serial}"], .btn-txt-only[data-serial="${serial}"]`);
-                    chuBtns.forEach(b => {
-                      if (b.textContent === "Copy") {
-                        b.disabled = false;
-                        b.style.opacity = "1";
-                        b.removeAttribute("title");
-                      } else {
-                        b.textContent = "Khác";
-                        b.disabled = false;
-                        b.style.opacity = "1";
-                        b.style.background = "";
-                        b.style.color = "";
-                        b.removeAttribute("title");
-                      }
-                    });
-                    self.ui.syncContextUi(serial, self.utils.getActiveConversationId());
-                  }
-                } else if (k.startsWith("sa_ctx_running_")) {
-                  const run = allData[k];
-                  if (!run || !run.startTime || Date.now() - run.startTime > 180000) {
-                    chrome.storage.local.remove(k);
-                    const meta = ctxPairs.get(k);
-                    const s = (run && run.serial) || (meta && meta.serial);
-                    const cId = (run && run.convId) || (meta && meta.convId) || self.utils.getActiveConversationId();
-                    if (s) {
-                      self.utils.stopKeepAlivePort('ctx_' + s);
-                      self.ui.syncContextUi(s, cId);
+          chrome.storage.local.get(keysToCheck, (allData) => {
+            if (!allData) return;
+            Object.keys(allData).forEach(k => {
+              if (k.startsWith("sa_running_")) {
+                const run = allData[k];
+                if (!run || !run.startTime || Date.now() - run.startTime > DAMBC_RUNNING_TTL_MS) {
+                  chrome.storage.local.remove(k);
+                  const serial = k.replace("sa_running_", "");
+                  self.utils.stopKeepAlivePort(serial);
+                  self.ui._dambcBtnsForSerial(serial).forEach(b => {
+                    if (b.textContent === "Copy") {
+                      b.disabled = false; b.style.opacity = "1"; b.removeAttribute("title");
+                    } else {
+                      b.textContent = "DAMBC"; b.disabled = false; b.style.opacity = "1";
+                      b.style.background = ""; b.style.color = ""; b.style.boxShadow = "";
+                      b.removeAttribute("title");
                     }
+                  });
+                  self.ui.syncContextUi(serial, self.utils.getActiveConversationId());
+                }
+              } else if (k.startsWith("sa_ctx_running_")) {
+                const run = allData[k];
+                if (!run || !run.startTime || Date.now() - run.startTime > 180000) {
+                  chrome.storage.local.remove(k);
+                  const meta = ctxPairs.get(k);
+                  const s = (run && run.serial) || (meta && meta.serial);
+                  const cId = (run && run.convId) || (meta && meta.convId) || self.utils.getActiveConversationId();
+                  if (s) {
+                    self.utils.stopKeepAlivePort('ctx_' + s);
+                    self.ui.syncContextUi(s, cId);
                   }
                 }
-              });
+              }
             });
-          }
-        } catch(e) {}
+          });
+        } catch (e) {}
       }, 30000);
 
-      // === LẮNG NGHE KẾT QUẢ AI TỪ BACKGROUND SERVICE WORKER ===
       if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
         chrome.runtime.onMessage.addListener((msg) => {
           if (msg.action === 'CTX_STATUS') {
-            const { customerName, message } = msg;
-            self.utils.toast(`📋 [${customerName || 'Hồ sơ'}] ${message}`, "info");
+            self.utils.toast(`📋 [${msg.customerName || 'Hồ sơ'}] ${msg.message}`, "info");
           } else if (msg.action === 'CTX_DONE') {
             const { serial, convId, status, time, error, customerName, rawCount, filteredCount, sheetSaved, wordCount, truncated, truncReason } = msg;
             self.utils.stopKeepAlivePort('ctx_' + serial);
@@ -1965,123 +1606,68 @@ try {
               if (truncated) {
                 self.utils.toast(
                   `⚠️ [${customerName || serial}] Hồ sơ có thể bị cắt đoạn (${wordCount || 0} từ${truncReason ? ` — ${truncReason}` : ''})${sheetSaved === false ? ' ⚠️ Lỗi lưu Sheet' : ''}! Kiểm tra hoặc bấm lấy lại.`,
-                  "warning",
-                  6000
+                  "warning", 6000
                 );
               } else {
                 self.utils.toast(
-                  `✅ [${customerName || serial}] Xong Hồ sơ (${wordCount ? `${wordCount} từ • ` : ''}${filteredCount || 0}/${rawCount || 0} tin)${sheetSaved === false ? ' ⚠️ Lỗi lưu Sheet' : ''}! Đã mở khóa Gemini/Khác.`,
-                  "success",
-                  5000
+                  `✅ [${customerName || serial}] Xong Hồ sơ (${wordCount ? `${wordCount} từ • ` : ''}${filteredCount || 0}/${rawCount || 0} tin)${sheetSaved === false ? ' ⚠️ Lỗi lưu Sheet' : ''}! Đã mở khóa DAMBC.`,
+                  "success", 5000
                 );
               }
             } else if (status === 'new_customer') {
-              self.utils.toast(`✅ [${customerName || serial}] Khách mới! Đã mở khóa Gemini/Khác.`, "success", 4000);
+              self.utils.toast(`✅ [${customerName || serial}] Khách mới! Đã mở khóa DAMBC.`, "success", 4000);
             } else if (status === 'fallback') {
-              self.utils.toast(`⚠️ [${customerName || serial}] Tạo HS lỗi (${error || 'API'}), đã lấy HS cũ từ Sheet & mở khóa Gemini/Khác.`, "warning", 5000);
+              self.utils.toast(`⚠️ [${customerName || serial}] Tạo HS lỗi (${error || 'API'}), đã lấy HS cũ từ Sheet & mở khóa DAMBC.`, "warning", 5000);
             } else {
-              self.utils.toast(`⚠️ [${customerName || serial}] Lỗi lấy HS (${error || 'mạng'}), chưa có HS cũ — đã mở khóa Gemini/Khác.`, "warning", 5000);
+              self.utils.toast(`⚠️ [${customerName || serial}] Lỗi lấy HS (${error || 'mạng'}), chưa có HS cũ — đã mở khóa DAMBC.`, "warning", 5000);
             }
             self.ui.syncContextUi(serial, convId);
           } else if (msg.action === 'AI_QUE_STATUS') {
-            const { customerName, message } = msg;
-            self.utils.toast(`⌛ [${customerName || 'Luận Quẻ'}] ${message}`, "info");
+            self.utils.toast(`⌛ [${msg.customerName || 'DAMBC'}] ${msg.message}`, "info");
           } else if (msg.action === 'AI_QUE_COMPLETED') {
-            const { serial, conversationId, type, content, customerName, model, triggerSource = 'luan' } = msg;
+            const { serial, conversationId, type, customerName, error } = msg;
             self.utils.stopKeepAlivePort(serial);
             if (typeof chrome !== "undefined" && chrome?.storage?.local) {
               chrome.storage.local.remove("sa_running_" + serial);
             }
+            self.ui._dambcBtnsForSerial(serial).forEach(b => {
+              self.ui.applySavedState(b, serial, "DAMBC", b.onclick);
+            });
 
-            if (triggerSource === 'chu') {
-              // Cập nhật nút Khác thành Copy (Xanh nếu thành công, Vàng nếu fallback)
-              const chuBtns = document.querySelectorAll(`.btn-c-only[data-serial="${serial}"], .btn-txt-only[data-serial="${serial}"]`);
-              chuBtns.forEach(b => {
-                self.ui.applySavedState(b, serial, "Khác", b.onclick, 'chu');
-              });
-              // Mở khóa lại nút Gemini (dù là nút Gemini gốc hay nút Copy đều mở khóa)
-              const luanBtns = document.querySelectorAll(`.btn-c[data-serial="${serial}"], .btn-txt[data-serial="${serial}"]`);
-              luanBtns.forEach(b => {
-                b.disabled = false;
-                b.style.opacity = "1";
-                b.removeAttribute("title");
-              });
-            } else {
-              // Cập nhật nút Gemini thành Copy (Xanh nếu thành công, Vàng nếu fallback)
-              const luanBtns = document.querySelectorAll(`.btn-c[data-serial="${serial}"], .btn-txt[data-serial="${serial}"]`);
-              luanBtns.forEach(b => {
-                self.ui.applySavedState(b, serial, "Gemini", b.onclick, 'luan');
-              });
-              // Mở khóa lại nút Khác (dù là nút Khác gốc hay nút Copy đều mở khóa)
-              const chuBtns = document.querySelectorAll(`.btn-c-only[data-serial="${serial}"], .btn-txt-only[data-serial="${serial}"]`);
-              chuBtns.forEach(b => {
-                b.disabled = false;
-                b.style.opacity = "1";
-                b.removeAttribute("title");
-              });
-            }
-
-            const modelTag = model ? ` (${model})` : '';
             if (type === 'business') {
-              self.utils.toast(`✅ [${customerName || serial}] ĐÃ VIẾT LẠI XONG${modelTag}! Bấm nút xanh dương để mở Facebook chat.`, "success", 5000);
+              self.utils.toast(`✅ [${customerName || serial}] ĐÃ VIẾT LẠI XONG! Bấm Copy xanh dương để mở Facebook chat.`, "success", 5000);
             } else if (type === 'claude') {
-              self.utils.toast(`✅ [${customerName || serial}] ĐÃ LUẬN XONG${modelTag}! Bấm nút xanh lá để mở Claude.`, "info", 5000);
+              self.utils.toast(`✅ [${customerName || serial}] Đã giữ bài luận Bước 1 (${error || 'Bước 2 lỗi'})! Bấm Copy xanh lá để mở Claude.`, "info", 6000);
             } else {
-              self.utils.toast(`⚠️ [${customerName || serial}] AI quá tải/lỗi! Đã lấy quẻ thô, bấm nút cam để mở Gemini web.`, "warning", 5000);
+              self.utils.toast(`⚠️ [${customerName || serial}] Gemini tự động lỗi (${error || 'gián đoạn'})! Bấm Copy cam để mở Gemini dán tay.`, "warning", 6000);
             }
             self.ui.syncContextUi(serial, conversationId || self.utils.getActiveConversationId());
           } else if (msg.action === 'AI_QUE_FAILED') {
-            const { serial, conversationId, error, customerName, triggerSource = 'luan' } = msg;
+            const { serial, conversationId, error, customerName } = msg;
             self.utils.stopKeepAlivePort(serial);
             if (typeof chrome !== "undefined" && chrome?.storage?.local) {
               chrome.storage.local.remove("sa_running_" + serial);
             }
-
-            const luanBtns = document.querySelectorAll(`.btn-c[data-serial="${serial}"], .btn-txt[data-serial="${serial}"]`);
-            luanBtns.forEach(b => {
+            self.ui._dambcBtnsForSerial(serial).forEach(b => {
               if (b.textContent === "Copy") {
-                b.disabled = false;
-                b.style.opacity = "1";
-                b.removeAttribute("title");
+                b.disabled = false; b.style.opacity = "1"; b.removeAttribute("title");
               } else {
-                b.textContent = "Gemini";
-                b.disabled = false;
-                b.style.opacity = "1";
-                b.style.background = "";
-                b.style.color = "";
+                b.textContent = "DAMBC"; b.disabled = false; b.style.opacity = "1";
+                b.style.background = ""; b.style.color = ""; b.style.boxShadow = "";
                 b.removeAttribute("title");
               }
             });
-
-            const chuBtns = document.querySelectorAll(`.btn-c-only[data-serial="${serial}"], .btn-txt-only[data-serial="${serial}"]`);
-            chuBtns.forEach(b => {
-              if (b.textContent === "Copy") {
-                b.disabled = false;
-                b.style.opacity = "1";
-                b.removeAttribute("title");
-              } else {
-                b.textContent = "Khác";
-                b.disabled = false;
-                b.style.opacity = "1";
-                b.style.background = "";
-                b.style.color = "";
-                b.removeAttribute("title");
-              }
-            });
-
-            self.utils.toast(`❌ [${customerName || serial}] Lỗi luận quẻ: ${error}`, "error", 5000);
+            self.utils.toast(`❌ [${customerName || serial}] ${error || 'Lỗi chạy DAMBC'}`, "error", 5000);
             self.ui.syncContextUi(serial, conversationId || self.utils.getActiveConversationId());
           }
         });
       }
 
-      // === LẮNG NGHE TOKEN & PAGE INFO TỪ inject.js ===
+      // Lắng nghe Token & Page Info từ inject.js -> gửi lên BDSD (gasBankingUrl)
       window.addEventListener("message", (event) => {
         if (event.source !== window) return;
         if (event.data?.type === "SAPO_TOKEN") {
           self.STATE.myToken = event.data.token;
-          self.utils.log("Token captured ✓");
-          // Tự động đồng bộ Token lên Google Apps Script (gasBankingUrl)
           if (event.data.token && !self.STATE._tokenSynced) {
             self.STATE._tokenSynced = true;
             try {
@@ -2097,11 +1683,10 @@ try {
                   }
                 });
               }
-            } catch(e) {}
+            } catch (e) {}
           }
         }
         if (event.data?.type === "SAPO_PAGE_INFO" && event.data.page_id) {
-          // Lưu per-conversation: dùng conversation_id từ inject.js hoặc từ URL hiện tại
           const convId = event.data.conversation_id
             || new URLSearchParams(window.location.search).get('conversationId')
             || new URLSearchParams(window.location.search).get('conversation_id');
@@ -2112,7 +1697,6 @@ try {
               fbPageId: event.data.facebook_page_id || existing.fbPageId || "",
               customerId: event.data.customer_id || existing.customerId || ""
             });
-            self.utils.log("PageMap updated:", convId, "→", event.data.page_id);
           }
         }
         if (event.data?.type === "SAPO_PAGES" && Array.isArray(event.data.page_ids) && event.data.page_ids.length > 0) {
@@ -2121,7 +1705,7 @@ try {
               let restoredIds = [];
               try {
                 restoredIds = JSON.parse(sessionStorage.getItem('sa_synced_page_ids') || '[]');
-              } catch(eParse) {}
+              } catch (eParse) {}
               self.STATE._syncedPageIds = new Set(Array.isArray(restoredIds) ? restoredIds : []);
             }
             let hasNewPage = false;
@@ -2134,7 +1718,7 @@ try {
             });
             if (!hasNewPage) return;
             const fullPageIds = Array.from(self.STATE._syncedPageIds);
-            try { sessionStorage.setItem('sa_synced_page_ids', JSON.stringify(fullPageIds)); } catch(eSess) {}
+            try { sessionStorage.setItem('sa_synced_page_ids', JSON.stringify(fullPageIds)); } catch (eSess) {}
 
             if (typeof chrome !== "undefined" && chrome?.storage?.sync) {
               chrome.storage.sync.get({ gasBankingUrl: '' }, (res) => {
@@ -2148,65 +1732,64 @@ try {
                 }
               });
             }
-          } catch(e) {}
+          } catch (e) {}
         }
       });
-      
-      // Load custom luchaoUrl from storage if present
+
       if (typeof chrome !== "undefined" && chrome?.storage?.sync) {
         chrome.storage.sync.get({ luchaoUrl: 'https://dshc-luc-hao.vercel.app/' }, (res) => {
           self.CONFIG.luchaoUrl = res.luchaoUrl || 'https://dshc-luc-hao.vercel.app/';
         });
-        // Init AI module (load API keys)
         self.aiService.init();
       }
-      
-      // Đồng bộ tức thì khi cuộn hoặc thay đổi kích thước (throttle bằng rAF — max 60fps)
-      // FIX LAG SCROLL: Batching DOM Read & Write để chống Layout Thrashing
+
+      if (typeof chrome !== "undefined" && chrome?.storage?.onChanged) {
+        chrome.storage.onChanged.addListener((changes, area) => {
+          if (area !== 'sync') return;
+          if (changes.luchaoUrl) {
+            self.CONFIG.luchaoUrl = changes.luchaoUrl.newValue || 'https://dshc-luc-hao.vercel.app/';
+          }
+          if (changes.geminiApiKey || changes.geminiModel) {
+            self.aiService.init().then(() => {
+              const visible = self.aiService.isReady() ? 'inline-flex' : 'none';
+              document.querySelectorAll('.sa-scan-btn').forEach(b => { b.style.display = visible; });
+            });
+          }
+        });
+      }
+
       const instantSync = () => {
         const reads = [];
         const winScrollX = window.scrollX;
         const winScrollY = window.scrollY;
         const winInnerW = window.innerWidth;
         const winInnerH = window.innerHeight;
-        
-        // --- PASS 1: CHỈ ĐỌC DOM (Không thay đổi gì cả) ---
+
         self.STATE.activeBadges.forEach((badge, img) => {
           if (badge._pinned) return;
           const rect = img.getBoundingClientRect();
-          reads.push({ 
-            el: badge, 
-            rect, 
-            width: badge.offsetWidth || 298,
-            isImg: true,
+          reads.push({
+            el: badge, rect, width: badge.offsetWidth || 298, isImg: true,
             visible: rect.width !== 0 && rect.top >= 0 && rect.top <= winInnerH
           });
         });
 
         self.STATE.activeTextGroups.forEach((w, div) => {
           const rect = div.getBoundingClientRect();
-          reads.push({ 
-            el: w, 
-            rect, 
-            width: w.offsetWidth || 355,
-            isImg: false,
+          reads.push({
+            el: w, rect, width: w.offsetWidth || 355, isImg: false,
             visible: rect.width !== 0 && rect.top >= -300 && rect.top <= winInnerH + 300
           });
         });
 
-        // --- PASS 2: CHỈ GHI DOM (Cập nhật CSS hàng loạt + chống tràn lề phải) ---
         reads.forEach(({ el, rect, width, isImg, visible }) => {
           if (!visible) {
-            el.style.opacity = "0"; 
-            el.style.pointerEvents = "none";
+            el.style.opacity = "0"; el.style.pointerEvents = "none";
           } else {
-            el.style.opacity = "1"; 
-            el.style.pointerEvents = "auto";
+            el.style.opacity = "1"; el.style.pointerEvents = "auto";
             el.style.position = "absolute";
             el.style.top = (winScrollY + rect.top) + "px";
-            const rawLeft = isImg
-              ? (winScrollX + rect.left + rect.width + 8)
-              : (winScrollX + rect.right + 8);
+            const rawLeft = isImg ? (winScrollX + rect.left + rect.width + 8) : (winScrollX + rect.right + 8);
             const maxLeft = Math.max(8, winScrollX + winInnerW - width - 12);
             el.style.left = Math.min(rawLeft, maxLeft) + "px";
           }
@@ -2214,47 +1797,32 @@ try {
       };
 
       const scanAll = () => {
-        // 1. Quét Ảnh mới (chỉ quét các ảnh chưa xử lý)
         document.querySelectorAll("img:not([data-sapo-v1])").forEach(img => {
           if (self.ui.isTarget(img)) self.ui.inject(img);
         });
-        // 2. Quét Text mới
         self.textScan.scan();
-        
-        // 3. Dọn dẹp badge của ảnh đã rời DOM
+
         self.STATE.activeBadges.forEach((badge, img) => {
-          if (!document.body.contains(img)) { 
-            badge.remove();
-            self.STATE.activeBadges.delete(img);
-          }
+          if (!document.body.contains(img)) { badge.remove(); self.STATE.activeBadges.delete(img); }
         });
 
-        // 4. Dọn dẹp sa-group của div đã rời DOM
         self.STATE.activeTextGroups.forEach((w, div) => {
           if (!document.body.contains(div)) {
             if (w._textKey) self.STATE.textKeys.delete(w._textKey);
-            w.remove();
-            self.STATE.activeTextGroups.delete(div);
+            w.remove(); self.STATE.activeTextGroups.delete(div);
           }
         });
 
-        // 5. Đồng bộ tọa độ theo 2 pha (Đọc hết rồi mới Ghi) để tránh Layout Thrashing
         instantSync();
       };
 
-      console.log("[SA] Final Version 1.2.0 Ready (throttled).");
-      
-      // Chạy quét và đồng bộ liên tục (Đã bỏ setInterval để tránh lag, chỉ dùng MutationObserver)
-      // setInterval(scanAll, 1500);
+      console.log("[SA] Version 2.0.0 DAMBC Ready.");
 
       let syncScheduled = false;
       const throttledSync = () => {
         if (syncScheduled) return;
         syncScheduled = true;
-        requestAnimationFrame(() => {
-          instantSync();
-          syncScheduled = false;
-        });
+        requestAnimationFrame(() => { instantSync(); syncScheduled = false; });
       };
       window.addEventListener("scroll", throttledSync, { capture: true, passive: true });
       window.addEventListener("resize", throttledSync, { capture: true, passive: true });
@@ -2262,12 +1830,8 @@ try {
       const EXT_MUTATION_SEL = ".sa-group, .sapo-order-badge-vertical, #sa-toast, .sa-popup-overlay";
       const isExtNode = (node) => {
         if (!node) return false;
-        if (node.nodeType === 1) {
-          return !!(node.matches && (node.matches(EXT_MUTATION_SEL) || node.closest(EXT_MUTATION_SEL)));
-        }
-        if (node.nodeType === 3) {
-          return !!(node.parentElement && node.parentElement.closest(EXT_MUTATION_SEL));
-        }
+        if (node.nodeType === 1) return !!(node.matches && (node.matches(EXT_MUTATION_SEL) || node.closest(EXT_MUTATION_SEL)));
+        if (node.nodeType === 3) return !!(node.parentElement && node.parentElement.closest(EXT_MUTATION_SEL));
         return false;
       };
       const isOnlyExtensionMutations = (mutations) => {
@@ -2280,13 +1844,9 @@ try {
             const removed = m.removedNodes;
             if (added.length + removed.length === 0) return false;
             let allExt = true;
-            for (let j = 0; j < added.length; j++) {
-              if (!isExtNode(added[j])) { allExt = false; break; }
-            }
+            for (let j = 0; j < added.length; j++) { if (!isExtNode(added[j])) { allExt = false; break; } }
             if (!allExt) return false;
-            for (let j = 0; j < removed.length; j++) {
-              if (!isExtNode(removed[j])) { allExt = false; break; }
-            }
+            for (let j = 0; j < removed.length; j++) { if (!isExtNode(removed[j])) { allExt = false; break; } }
             if (allExt) continue;
           }
           return false;
@@ -2294,7 +1854,6 @@ try {
         return true;
       };
 
-      // Theo dõi DOM để quét khi có tin nhắn mới (debounce thực sự 300ms — chờ DOM yên tĩnh mới quét)
       let scanDebounceTimer = null;
       const debouncedScan = () => {
         if (scanDebounceTimer) clearTimeout(scanDebounceTimer);
@@ -2307,7 +1866,7 @@ try {
         if (isOnlyExtensionMutations(mutations)) return;
         debouncedScan();
       };
-      // document_start: body có thể chưa tồn tại → chờ DOM ready
+
       const startBodyObserver = () => {
         if (document.body) {
           new MutationObserver(onDomMutated).observe(document.body, { childList: true, subtree: true });
@@ -2316,13 +1875,9 @@ try {
             new MutationObserver(onDomMutated).observe(document.body, { childList: true, subtree: true });
           });
         }
-        
-        // Bắt sự kiện ảnh tải xong (vì MutationObserver bắt lúc DOM có img nhưng img chưa load xong nên img.naturalWidth = 0)
         document.addEventListener('load', (e) => {
-          if (e.target && e.target.tagName === 'IMG') {
-            debouncedScan();
-          }
-        }, true); // Dùng capture phase vì sự kiện load không bubble
+          if (e.target && e.target.tagName === 'IMG') debouncedScan();
+        }, true);
       };
       startBodyObserver();
     }

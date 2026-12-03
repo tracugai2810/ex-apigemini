@@ -1,0 +1,495 @@
+/* Sapo Auto v8.1 — Refined Dark Slate UI */
+
+/* ===== TOAST ===== */
+.sapo-ao-toast {
+  position: fixed; top: 14px; right: 16px; z-index: 2147483647;
+  max-width: 340px; padding: 10px 14px; border-radius: 10px;
+  color: #f8fafc; font: 600 12.5px/1.45 system-ui, -apple-system, sans-serif;
+  background: rgba(30, 64, 175, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  animation: sa-in 0.2s ease-out;
+}
+.sapo-ao-toast.info,
+.sapo-ao-toast.warning { background: rgba(30, 58, 138, 0.96); border-color: rgba(96, 165, 250, 0.35); }
+.sapo-ao-toast.success { background: rgba(20, 83, 45, 0.96); border-color: rgba(74, 222, 128, 0.35); }
+.sapo-ao-toast.error   { background: rgba(127, 29, 29, 0.96); border-color: rgba(248, 113, 113, 0.4); }
+@keyframes sa-in {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ===== ORDER BADGE (VERTICAL & OUTSIDE) ===== */
+.sapo-order-wrap { 
+  position: relative !important; 
+  overflow: visible !important; 
+}
+
+.sapo-order-badge-vertical {
+  position: absolute;
+  z-index: 2147483647; /* Đảm bảo nằm trên cùng mọi thứ */
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: auto;
+  user-select: none;
+}
+
+/* TRÁNH VỠ GIAO DIỆN: Chỉ can thiệp vào đúng bong bóng chat */
+.dialogue-message .content-text, 
+.dialogue-message .msg-content,
+.dialogue-message [class*="dialogue-line-content"],
+.dialogue-message .content { 
+  overflow: visible !important; 
+  clip-path: none !important;
+}
+
+/* Đảm bảo khung chat tổng thể cho phép hiển thị tràn */
+.dialogue-message, [class*="message-list"] {
+  overflow: visible !important;
+}
+
+/* ===== TEXT SCAN CARD (COMPACT 3-ROW DARK SLATE) ===== */
+.sa-text-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: max-content;
+  min-width: 368px;
+  max-width: 420px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid #334155;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  box-sizing: border-box;
+  pointer-events: auto;
+  animation: pop-in 0.18s ease-out;
+}
+
+.sa-text-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+
+.sa-text-actions {
+  position: relative;
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  pointer-events: auto;
+  z-index: 2147483647;
+}
+
+.sa-text-label {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 4px 8px; border-radius: 6px;
+  background: #020617 !important;
+  border: 1px solid #334155;
+  color: #fbbf24 !important; font: 700 11.5px/1 'Consolas', monospace;
+  cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  transition: border-color 0.15s, background 0.15s;
+}
+.sa-text-label:hover { border-color: #fbbf24; background: #0f172a !important; }
+
+.sa-text-btn {
+  border: none; outline: none; padding: 5px 8px; border-radius: 6px;
+  color: #fff !important; font: 600 11.5px/1.1 system-ui, -apple-system, sans-serif;
+  cursor: pointer; transition: transform 0.15s ease, filter 0.15s ease, opacity 0.15s ease;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+  text-align: center;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.sa-text-btn:hover { transform: translateY(-1px); filter: brightness(1.1); }
+.sa-text-btn:active { transform: translateY(0); }
+.sa-text-btn.btn-img { background: #2563eb; }
+.sa-text-btn.btn-txt { background: #059669; }
+.sa-text-btn.btn-txt-only { background: #059669; }
+
+/* Nút con dùng pointer, input chữ dùng text cursor */
+.sapo-order-badge-vertical button,
+.sa-group button,
+.sa-group select,
+.sapo-order-badge-vertical select {
+  cursor: pointer !important;
+}
+.sa-group input.sa-question-input,
+.sapo-order-badge-vertical input.sa-question-input,
+.sapo-order-badge-vertical input.sa-serial-input {
+  cursor: text !important;
+}
+
+/* ===== DATETIME PICKER (SAPO CHAT) ===== */
+.sa-dt-wrap {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 3px !important;
+  background: #1e293b !important;
+  border: 1px solid #334155 !important;
+  border-radius: 6px !important;
+  padding: 2px 5px !important;
+  flex: 1 !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+}
+
+.sa-dt-icon {
+  font-size: 11px !important;
+  line-height: 1 !important;
+  flex-shrink: 0 !important;
+}
+
+.sa-dt-input {
+  border: none !important;
+  outline: none !important;
+  background: transparent !important;
+  color: #e2e8f0 !important;
+  font: 600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  flex: 1 !important;
+  min-width: 152px !important;
+  width: auto !important;
+  height: auto !important;
+  cursor: pointer !important;
+  box-shadow: none !important;
+  -webkit-appearance: none !important;
+  appearance: none !important;
+}
+.sa-dt-input::-webkit-calendar-picker-indicator {
+  cursor: pointer !important;
+  filter: invert(1) !important;
+  opacity: 0.6 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+
+.sa-tz-select {
+  border: 1px solid #334155 !important;
+  outline: none !important;
+  background: #0f172a !important;
+  color: #38bdf8 !important;
+  font: 600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+  padding: 1px 3px !important;
+  margin-left: 2px !important;
+  border-radius: 4px !important;
+  cursor: pointer !important;
+  height: 20px !important;
+  line-height: 1 !important;
+  flex-shrink: 0 !important;
+  transition: border-color 0.2s !important;
+}
+.sa-tz-select:hover, .sa-tz-select:focus {
+  border-color: #38bdf8 !important;
+}
+.sa-tz-select option {
+  background: #0f172a !important;
+  color: #f1f5f9 !important;
+}
+
+/* ===== POPUP OVERLAY ===== */
+.sa-popup-overlay {
+  position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+  background: rgba(0,0,0,0.4); backdrop-filter: blur(4px);
+  z-index: 2147483647;
+  display: flex; align-items: center; justify-content: center;
+}
+.sa-popup-overlay.sa-silent {
+  width: 1px !important; height: 1px !important;
+  opacity: 0.01 !important;
+  pointer-events: none !important;
+  left: auto !important; top: auto !important;
+  right: 0 !important; bottom: 0 !important;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  overflow: hidden !important;
+}
+.sa-popup-box {
+  width: 480px;
+  height: 90vh;
+  min-height: 600px;
+  max-height: 850px;
+  background: #1a1a1a;
+  border-radius: 16px; position: relative;
+  box-shadow: 0 10px 40px rgba(0,0,0,0.4);
+  overflow: hidden; animation: pop-in 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.2);
+  border: 1px solid #333;
+}
+.sa-popup-iframe { width: 100%; height: 100%; border: none; }
+.sa-popup-close {
+  position: absolute; top: 12px; right: 12px;
+  width: 28px; height: 28px; border-radius: 50%;
+  background: rgba(255,255,255,0.1); color: #fff; border: none;
+  font-size: 20px; cursor: pointer; z-index: 10;
+  display: flex; align-items: center; justify-content: center;
+}
+.sa-popup-close:hover { background: rgba(255,255,255,0.2); }
+@keyframes pop-in {
+  from { opacity: 0; transform: scale(0.9); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+/* ===== NEW: MANUAL SERIAL INPUT FOR IMAGES ===== */
+.sa-serial-input-wrapper {
+  margin-top: 0; /* Đưa lên thẳng góc trên bên phải của ảnh (không còn bị tụt xuống) */
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  position: relative;
+}
+
+.sa-serial-input {
+  width: 44px;
+  height: 28px;
+  background: #1e293b;
+  border: 1px solid #3b82f6;
+  border-radius: 6px;
+  color: #fff;
+  font: 700 11px system-ui;
+  text-align: center;
+  outline: none;
+  transition: all 0.2s;
+  box-sizing: border-box;
+}
+.sa-serial-input:focus {
+  width: 62px;
+  background: #0f172a;
+  box-shadow: 0 0 12px rgba(59, 130, 246, 0.5);
+}
+.sa-serial-input::placeholder { color: #64748b; font-weight: 400; }
+
+.sa-serial-group {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  background: rgba(15, 23, 42, 0.96);
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid #334155;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  animation: pop-in 0.18s ease-out;
+  width: 308px;
+  box-sizing: border-box;
+}
+
+.sa-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+
+.sa-card-tools {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+}
+
+.sa-card-ai {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.sa-serial-val {
+  color: #fbbf24;
+  font: 800 12px 'Consolas', monospace;
+  cursor: copy;
+  padding: 2px 6px;
+  background: #020617;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  transition: border-color 0.15s;
+}
+.sa-serial-val:hover { border-color: #fbbf24; }
+
+.sa-mini-btn {
+  border: none; outline: none;
+  min-width: 42px; width: auto; padding: 0 8px; height: 26px;
+  border-radius: 6px;
+  color: #fff;
+  font: 600 11.5px/1 system-ui, -apple-system, sans-serif;
+  cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  transition: transform 0.15s ease, filter 0.15s ease, opacity 0.15s ease;
+}
+.sa-mini-btn:hover { transform: translateY(-1px); filter: brightness(1.1); }
+.sa-mini-btn:active { transform: translateY(0); }
+.sa-mini-btn.btn-a { background: #2563eb; flex: 0 0 auto; padding: 0 10px; }
+.sa-card-tools .sa-mini-btn.btn-ctx { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sa-card-ai .sa-mini-btn { flex: 1; height: 28px; font-weight: 700; }
+.sa-mini-btn.btn-c { background: #059669; }
+.sa-mini-btn.btn-c-only { background: #059669; }
+.sa-mini-btn.btn-x {
+  background: #334155;
+  color: #cbd5e1;
+  border: 1px solid #475569;
+  min-width: auto;
+  height: 22px;
+  padding: 0 7px;
+  font-size: 10.5px;
+  box-shadow: none;
+}
+.sa-mini-btn.btn-x:hover { background: #475569; color: #fff; filter: none; transform: none; }
+
+/* ===== OCR SCAN BUTTON ===== */
+.sa-scan-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  border: none; outline: none;
+  width: 32px; height: 28px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #7c3aed, #6d28d9) !important;
+  color: #fff;
+  font: 700 13px system-ui;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.4);
+  position: relative;
+  box-sizing: border-box;
+}
+.sa-scan-btn:hover {
+  transform: scale(1.12);
+  box-shadow: 0 4px 15px rgba(124, 58, 237, 0.6);
+  background: linear-gradient(135deg, #8b5cf6, #7c3aed) !important;
+}
+.sa-scan-btn:active { transform: scale(0.92); }
+.sa-scan-btn.scanning {
+  background: #0f172a !important;
+  color: #3b82f6 !important;
+  pointer-events: none;
+  animation: pulse 1s infinite;
+}
+
+/* ===== NEW: QUESTION INPUT ===== */
+.sa-question-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 0;
+  padding: 6px 8px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  color: #f8fafc;
+  font: 400 12px/1.3 system-ui, -apple-system, sans-serif;
+  outline: none;
+  transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
+}
+.sa-question-input:focus {
+  background: #020617;
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25);
+}
+.sa-question-input::placeholder {
+  color: #64748b;
+  font-style: italic;
+}
+
+.sa-scan-btn.scanning::after {
+  content: '';
+  position: absolute;
+  width: 14px; height: 14px;
+  border: 2px solid transparent;
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: sa-spin 0.6s linear infinite;
+}
+@keyframes sa-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Auto-detected serial indicator */
+.sa-serial-val.auto-detected::before {
+  content: '🤖';
+  margin-right: 3px;
+  font-size: 10px;
+}
+
+/* Trạng thái disabled cho các nút action */
+.sa-mini-btn:disabled, .sa-text-btn:disabled {
+  cursor: not-allowed !important;
+  transform: none !important;
+  filter: none !important;
+}
+
+/* ===== NÚT HỒ SƠ NGỮ CẢNH & KHÓA LUẬN QUẺ ===== */
+.sa-mini-btn.btn-ctx, .sa-text-btn.btn-ctx {
+  background: #334155 !important;
+  color: #e2e8f0 !important;
+  border: 1px solid #475569 !important;
+  white-space: nowrap;
+}
+.sa-text-actions .sa-text-btn.btn-ctx {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sa-mini-btn.btn-reset-hist, .sa-text-btn.btn-reset-hist {
+  background: #1e293b !important;
+  color: #cbd5e1 !important;
+  border: 1px solid #475569 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: 24px !important;
+  box-shadow: none !important;
+}
+.sa-mini-btn.btn-reset-hist:hover, .sa-text-btn.btn-reset-hist:hover {
+  background: #334155 !important;
+  border-color: #64748b !important;
+}
+.sa-mini-btn.btn-ctx:hover, .sa-text-btn.btn-ctx:hover {
+  background: #475569 !important;
+}
+.sa-mini-btn.btn-ctx.sa-ctx-ready, .sa-text-btn.btn-ctx.sa-ctx-ready {
+  background: linear-gradient(135deg, #7c3aed, #6d28d9) !important;
+  border-color: #8b5cf6 !important;
+  color: #fff !important;
+  box-shadow: 0 0 12px rgba(124, 58, 237, 0.55) !important;
+}
+.sa-mini-btn.btn-ctx.sa-ctx-warn, .sa-text-btn.btn-ctx.sa-ctx-warn {
+  background: linear-gradient(135deg, #f59e0b, #d97706) !important;
+  border-color: #fbbf24 !important;
+  color: #fff !important;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.45) !important;
+}
+.sa-mini-btn.btn-ctx.sa-ctx-new, .sa-text-btn.btn-ctx.sa-ctx-new {
+  background: linear-gradient(135deg, #0d9488, #0f766e) !important;
+  border-color: #14b8a6 !important;
+  color: #fff !important;
+}
+.sa-mini-btn.btn-ctx.sa-ctx-running, .sa-text-btn.btn-ctx.sa-ctx-running {
+  background: #1e293b !important;
+  color: #93c5fd !important;
+  border-color: #3b82f6 !important;
+}
+.sa-ctx-locked {
+  opacity: 0.45 !important;
+  filter: grayscale(0.55) !important;
+}
+.sa-ctx-pulse {
+  animation: sa-ctx-pulse-anim 0.5s ease-in-out 3;
+}
+@keyframes sa-ctx-pulse-anim {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 rgba(124, 58, 237, 0); }
+  50% { transform: scale(1.08); box-shadow: 0 0 16px rgba(139, 92, 246, 0.9); }
+}
+
+
+
