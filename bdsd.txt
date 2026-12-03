@@ -46,7 +46,7 @@ const CONFIG = {
   // Danh mục sản phẩm tạo đơn Sapo
   products: {
     20000:  { variantId: 185634645, productId: 69147741, sku: "KDTV-CB", title: "Sản phẩm - 20K" },
-    50000:  { variantId: 185634646, productId: 69147741, sku: "KDTV-CT", title: "Sản phẩm - Chi Tiết" },
+    50000:  { variantId: 185634646, productId: 69147741, sku: "KDTV-CT", title: "Sản phẩm - 50K" },
     500000: { variantId: 185634647, productId: 69147741, sku: "KDTV-CS", title: "Sản phẩm - 500K" }
   }
 };
@@ -195,7 +195,7 @@ function processSource_(entries, store, sourceKey) {
       return e;
     });
 
-    // 1. XỬ LÝ TỰ ĐỘNG TẠO ĐƠN SAPO NẾU LÀ TIỀN VÀO HỢP LỆ (BỘI SỐ CỦA 20k, 50k, 500k) TRƯỚC KHI GỬI ZALO
+    // 1. XỬ LÝ TỰ ĐỘNG TẠO ĐƠN SAPO NẾU LÀ TIỀN VÀO HỢP LỆ (TỔ HỢP CỦA 20k, 50k, 500k) TRƯỚC KHI GỬI ZALO
     newEntries.forEach(function(entry) {
       if (entry.sign === "+") {
         const pkgInfo = resolvePackageAndQuantity_(entry.amountValue);
@@ -240,40 +240,65 @@ function processSource_(entries, store, sourceKey) {
 }
 
 // ----------------------------------
-// NHẬN DIỆN GÓI SẢN PHẨM & SỐ LƯỢNG THEO SỐ TIỀN
+// NHẬN DIỆN GÓI SẢN PHẨM & SỐ LƯỢNG THEO SỐ TIỀN (HỖ TRỢ ĐƠN GỘP 500k + 50k + 20k)
 // ----------------------------------
 function resolvePackageAndQuantity_(amount) {
-  if (!amount || amount <= 0) return null;
+  if (typeof amount !== "number" || !isFinite(amount) || amount < 20000) return null;
+  if (Math.floor(amount) !== amount) return null;
+  if (amount % 10000 !== 0) return null;
 
-  // Ưu tiên 1: Chia hết cho 500.000đ (VD: 500k -> 1 gói 500k, 1000k -> 2 gói 500k)
-  if (amount >= 500000 && amount % 500000 === 0 && CONFIG.products[500000]) {
-    return {
-      product: CONFIG.products[500000],
-      quantity: Math.floor(amount / 500000),
-      unitPrice: 500000
-    };
+  var has500 = Boolean(CONFIG.products && CONFIG.products[500000]);
+  var has50 = Boolean(CONFIG.products && CONFIG.products[50000]);
+  var has20 = Boolean(CONFIG.products && CONFIG.products[20000]);
+
+  // Tách tổ hợp ưu tiên gói lớn trước (ít dòng sản phẩm nhất): 500k -> 50k -> 20k
+  var q500 = has500 ? Math.floor(amount / 500000) : 0;
+  var rem = amount - (q500 * 500000);
+
+  // Nếu phần dư sau 500k là 10k hoặc 30k (không ghép được từ 50k + 20k) -> mượn lại 1 gói 500k
+  if ((rem === 10000 || rem === 30000) && q500 > 0) {
+    q500 -= 1;
+    rem += 500000;
   }
 
-  // Ưu tiên 2: Chia hết cho 50.000đ (VD: 50k -> 1 gói 50k, 100k -> 2 gói 50k, 150k -> 3 gói 50k)
-  if (amount >= 50000 && amount % 50000 === 0 && CONFIG.products[50000]) {
-    return {
-      product: CONFIG.products[50000],
-      quantity: Math.floor(amount / 50000),
-      unitPrice: 50000
-    };
+  var q50 = has50 ? Math.floor(rem / 50000) : 0;
+  var rem2 = rem - (q50 * 50000);
+
+  // Nếu phần dư sau 50k không chia hết cho 20k (10k hoặc 30k) -> mượn lại 1 gói 50k
+  if (rem2 % 20000 !== 0) {
+    if (q50 > 0) {
+      q50 -= 1;
+      rem2 += 50000;
+    } else {
+      return null; // Các mức không ghép được (VD: 10k, 30k)
+    }
   }
 
-  // Ưu tiên 3: Chia hết cho 20.000đ (VD: 20k -> 1 gói 20k, 40k -> 2 gói 20k, 60k -> 3 gói 20k)
-  if (amount >= 20000 && amount % 20000 === 0 && CONFIG.products[20000]) {
-    return {
-      product: CONFIG.products[20000],
-      quantity: Math.floor(amount / 20000),
-      unitPrice: 20000
-    };
-  }
+  if (rem2 > 0 && !has20) return null;
+  var q20 = has20 ? Math.floor(rem2 / 20000) : 0;
 
-  // Không chia hết (VD: 70k, 110k, 130k...) -> Bỏ qua an toàn
-  return null;
+  // Kiểm tra chéo đảm bảo tổng tiền khớp tuyệt đối 100%
+  var totalCheck = (q500 * 500000) + (q50 * 50000) + (q20 * 20000);
+  if (totalCheck !== amount) return null;
+
+  var items = [];
+  if (q500 > 0) items.push({ product: CONFIG.products[500000], quantity: q500, unitPrice: 500000 });
+  if (q50 > 0)  items.push({ product: CONFIG.products[50000],  quantity: q50,  unitPrice: 50000 });
+  if (q20 > 0)  items.push({ product: CONFIG.products[20000],  quantity: q20,  unitPrice: 20000 });
+
+  if (items.length === 0) return null;
+
+  var summaryText = items.map(function(item) {
+    return (item.quantity > 1 ? (item.quantity + "x ") : "") + item.product.title;
+  }).join(" + ");
+
+  return {
+    items: items,
+    summaryText: summaryText,
+    product: items[0].product,
+    quantity: items[0].quantity,
+    unitPrice: items[0].unitPrice
+  };
 }
 
 // ----------------------------------
@@ -553,10 +578,9 @@ function fetchSapoConvAccountInfo_(conversationId, pageId, token, tenant) {
 function createSapoOrder_(params) {
   const { conversationId, pageId, fbPageId, amount, token, tenant } = params;
   const pkgInfo = resolvePackageAndQuantity_(amount);
-  if (!pkgInfo) {
-    return { success: false, error: "Số tiền " + amount + " không chia hết cho các gói chuẩn (20k, 50k, 500k)" };
+  if (!pkgInfo || !pkgInfo.items || pkgInfo.items.length === 0) {
+    return { success: false, error: "Số tiền " + amount + " không khớp tổ hợp các gói chuẩn (20k, 50k, 500k)" };
   }
-  const { product, quantity, unitPrice } = pkgInfo;
 
   const useTenant = tenant || CONFIG.sapoTenant;
   const baseHeaders = {
@@ -596,7 +620,7 @@ function createSapoOrder_(params) {
 
   // BƯỚC 2: Tính toán sản phẩm & giá (calculations)
   const step2Url = "https://sapo-socials.sapoapps.vn/api/orders/unfinished/" + encodeURIComponent(unfinishedId) + "/calculations?language=vi";
-  const noteTitle = (quantity > 1 ? (quantity + "x ") : "") + product.title;
+  const noteTitle = pkgInfo.summaryText;
   const orderNote = params.isFallback
     ? ("Đơn DỰ PHÒNG chuyển khoản VPBank (" + noteTitle + ")" + (params.originalRemark ? (" | ND: " + params.originalRemark) : ""))
     : ("Đơn tự động chuyển khoản VPBank (" + noteTitle + ")");
@@ -632,17 +656,19 @@ function createSapoOrder_(params) {
     total_price: amount,
     applied_discounts: [],
     shipping_lines: [],
-    line_items: [{
-      variant_id: product.variantId,
-      product_id: product.productId || 69147741,
-      quantity: quantity,
-      price_override: unitPrice,
-      note: "",
-      taxable: true,
-      requires_shipping: true,
-      grams: 1,
-      custom: false
-    }],
+    line_items: pkgInfo.items.map(function(item) {
+      return {
+        variant_id: item.product.variantId,
+        product_id: item.product.productId || 69147741,
+        quantity: item.quantity,
+        price_override: item.unitPrice,
+        note: "",
+        taxable: true,
+        requires_shipping: true,
+        grams: 1,
+        custom: false
+      };
+    }),
     note_attributes: [],
     tax_lines: [],
     automatic_discounts_override: true,
