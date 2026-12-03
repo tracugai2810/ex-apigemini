@@ -468,7 +468,8 @@ try {
               }
               btn.textContent = "Copy";
               btn.disabled = false;
-              btn.classList.remove("sa-ctx-locked");
+              btn.classList.remove("sa-ctx-locked", "sa-dambc-running", "sa-dambc-queued");
+              delete btn.dataset.dambcState;
               btn.style.opacity = "1";
               btn.style.color = "white";
 
@@ -532,12 +533,7 @@ try {
                   const sameBtns = SapoAuto_v1.ui._dambcBtnsForSerial(serial);
                   const targets = sameBtns.length > 0 ? sameBtns : [btn];
                   targets.forEach(b => {
-                    b.textContent = originalText || "DAMBC";
-                    b.style.background = "";
-                    b.style.color = "";
-                    b.style.boxShadow = "";
-                    b.disabled = false;
-                    b.removeAttribute("title");
+                    SapoAuto_v1.ui.resetDambcIdleUi(b, originalText || "DAMBC");
                     if (b._origOnClick) b.onclick = b._origOnClick;
                     else if (typeof originalOnClick === 'function') b.onclick = originalOnClick;
                   });
@@ -552,6 +548,41 @@ try {
         }
       },
 
+      setDambcRunningUi(btn, queuePos = 0) {
+        if (!btn || btn.textContent === "Copy") return;
+        btn.disabled = false;
+        btn.classList.remove("sa-ctx-locked");
+        btn.classList.add("sa-dambc-running");
+        btn.style.background = "";
+        btn.style.color = "";
+        btn.style.boxShadow = "";
+        btn.style.opacity = "1";
+        if (queuePos > 0) {
+          btn.classList.add("sa-dambc-queued");
+          btn.dataset.dambcState = "queued";
+          SapoAuto_v1.ui.setIconLabel(btn, "clock", `Chờ #${queuePos}`);
+          btn.title = `Đang xếp hàng (#${queuePos} — tối đa 3 popup song song)`;
+        } else {
+          btn.classList.remove("sa-dambc-queued");
+          btn.dataset.dambcState = "running";
+          SapoAuto_v1.ui.setIconLabel(btn, "loader", "Đang luận...");
+          btn.title = "Bấm để mở lại cửa sổ Popup Gemini đang chạy";
+        }
+      },
+
+      resetDambcIdleUi(btn, originalText = "DAMBC") {
+        if (!btn) return;
+        btn.classList.remove("sa-dambc-running", "sa-dambc-queued");
+        delete btn.dataset.dambcState;
+        btn.textContent = originalText || "DAMBC";
+        btn.disabled = false;
+        btn.style.background = "";
+        btn.style.color = "";
+        btn.style.boxShadow = "";
+        btn.style.opacity = "1";
+        btn.removeAttribute("title");
+      },
+
       applyRunningState(btn, serial) {
         try {
           if (typeof chrome !== "undefined" && chrome?.storage?.local) {
@@ -561,12 +592,12 @@ try {
                 if (SapoAuto_v1.STATE?.activePorts && !SapoAuto_v1.STATE.activePorts.has(serial)) {
                   SapoAuto_v1.utils.startKeepAlivePort(serial);
                 }
-                btn.textContent = "⌛...";
-                btn.disabled = true;
-                btn.style.opacity = "1";
+                SapoAuto_v1.ui.setDambcRunningUi(btn, Number(run.queuedPos || 0));
               } else {
                 if (run) chrome.storage.local.remove("sa_running_" + serial);
-                if (btn.textContent !== "⌛...") {
+                if (btn.classList.contains("sa-dambc-running")) {
+                  SapoAuto_v1.ui.resetDambcIdleUi(btn, "DAMBC");
+                } else {
                   btn.disabled = false;
                   btn.style.opacity = "1";
                   if (!btn.classList.contains("sa-ctx-locked")) {
@@ -660,9 +691,9 @@ try {
           });
           ctxBtns.forEach(b => { b.disabled = true; });
           aiBtns.forEach(b => {
-            if (b.textContent !== "Copy") {
+            if (b.textContent !== "Copy" && !b.classList.contains("sa-dambc-running")) {
               b.classList.add("sa-ctx-locked");
-              if (b.textContent !== "⌛...") b.title = "🔒 Đang xóa ngữ cảnh trên Sheet, vui lòng đợi...";
+              b.title = "🔒 Đang xóa ngữ cảnh trên Sheet, vui lòng đợi...";
             }
           });
 
@@ -733,6 +764,10 @@ try {
           });
 
           aiBtns.forEach(b => {
+            if (b.classList.contains("sa-dambc-running")) {
+              b.classList.remove("sa-ctx-locked");
+              return;
+            }
             if (!isUnlocked && b.textContent !== "Copy") {
               b.classList.add("sa-ctx-locked");
               b.title = "🔒 Bấm nút Hồ sơ ngữ cảnh trước khi luận DAMBC!";
@@ -1469,7 +1504,22 @@ try {
             chrome.storage.local.get(["sa_running_" + serial], res => resolve(res?.["sa_running_" + serial]));
           });
           if (checkRun && checkRun.startTime && (Date.now() - checkRun.startTime < DAMBC_RUNNING_TTL_MS)) {
-            self.utils.toast(`⏳ [${serial}] DAMBC đang chạy, vui lòng đợi xong!`, "warning");
+            if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+              chrome.runtime.sendMessage({ action: 'focusDambcPopup', serial }, (res) => {
+                if (res && res.status === 'focused') {
+                  self.utils.toast(`🔍 Đã đưa cửa sổ Gemini [${serial}] lên trên!`, "info", 2200);
+                } else if (res && res.status === 'queued') {
+                  self.ui._dambcBtnsForSerial(serial).forEach(b => self.ui.setDambcRunningUi(b, res.position));
+                  self.utils.toast(`⏳ [${serial}] Đang xếp hàng (#${res.position}), sẽ tự mở ngay khi có lượt!`, "info", 3000);
+                } else if (res && res.status === 'launching') {
+                  self.utils.toast(`⌛ [${serial}] Đang khởi tạo popup Gemini, đợi 1-2 giây...`, "info", 2500);
+                } else {
+                  self.utils.toast(`⏳ [${serial}] DAMBC đang chạy, vui lòng đợi xong!`, "warning");
+                }
+              });
+            } else {
+              self.utils.toast(`⏳ [${serial}] DAMBC đang chạy, vui lòng đợi xong!`, "warning");
+            }
             return;
           }
         }
@@ -1477,11 +1527,7 @@ try {
         const capturedCustomerName = self.aiService.conversationHistory._getCustomerName();
         const sameBtns = self.ui._dambcBtnsForSerial(serial);
         const targets = sameBtns.length > 0 ? sameBtns : (btn ? [btn] : []);
-        targets.forEach(b => {
-          b.textContent = "⌛...";
-          b.disabled = true;
-          b.style.opacity = "1";
-        });
+        targets.forEach(b => self.ui.setDambcRunningUi(b, 0));
 
         const runInfo = { startTime: Date.now(), customerName: capturedCustomerName, triggerSource: 'dambc', tz };
         if (typeof chrome !== "undefined" && chrome?.storage?.local) {
@@ -1520,7 +1566,7 @@ try {
           if (document.hidden) return;
           if (typeof chrome === "undefined" || !chrome?.storage?.local) return;
           const hasActivePort = self.STATE?.activePorts && self.STATE.activePorts.size > 0;
-          const hasRunningBtn = !!document.querySelector('.btn-dambc:disabled, .btn-dambc-txt:disabled, .sa-ctx-running');
+          const hasRunningBtn = !!document.querySelector('.btn-dambc.sa-dambc-running, .btn-dambc-txt.sa-dambc-running, .btn-dambc:disabled, .btn-dambc-txt:disabled, .sa-ctx-running');
           if (!hasActivePort && !hasRunningBtn) return;
 
           const serialSet = new Set();
@@ -1569,9 +1615,7 @@ try {
                     if (b.textContent === "Copy") {
                       b.disabled = false; b.style.opacity = "1"; b.removeAttribute("title");
                     } else {
-                      b.textContent = "DAMBC"; b.disabled = false; b.style.opacity = "1";
-                      b.style.background = ""; b.style.color = ""; b.style.boxShadow = "";
-                      b.removeAttribute("title");
+                      self.ui.resetDambcIdleUi(b, "DAMBC");
                     }
                   });
                   self.ui.syncContextUi(serial, self.utils.getActiveConversationId());
@@ -1623,6 +1667,13 @@ try {
             }
             self.ui.syncContextUi(serial, convId);
           } else if (msg.action === 'AI_QUE_STATUS') {
+            if (msg.serial) {
+              self.ui._dambcBtnsForSerial(msg.serial).forEach(b => {
+                if (b.textContent !== "Copy") {
+                  self.ui.setDambcRunningUi(b, Number(msg.queuePosition || 0));
+                }
+              });
+            }
             self.utils.toast(`⌛ [${msg.customerName || 'DAMBC'}] ${msg.message}`, "info");
           } else if (msg.action === 'AI_QUE_COMPLETED') {
             const { serial, conversationId, type, customerName, error } = msg;
@@ -1652,9 +1703,7 @@ try {
               if (b.textContent === "Copy") {
                 b.disabled = false; b.style.opacity = "1"; b.removeAttribute("title");
               } else {
-                b.textContent = "DAMBC"; b.disabled = false; b.style.opacity = "1";
-                b.style.background = ""; b.style.color = ""; b.style.boxShadow = "";
-                b.removeAttribute("title");
+                self.ui.resetDambcIdleUi(b, "DAMBC");
               }
             });
             self.utils.toast(`❌ [${customerName || serial}] ${error || 'Lỗi chạy DAMBC'}`, "error", 5000);

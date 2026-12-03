@@ -365,8 +365,9 @@
 
   function doneCount() {
     let count = 0;
-    const root = document.querySelector("main, chat-window, infinite-scroller") || document;
-    const nodes = root.querySelectorAll("span, div");
+    // Ưu tiên đúng vùng nội dung chính (<main>) để loại trừ thanh lịch sử bên trái
+    const root = document.querySelector("main") || document.querySelector("chat-window") || document;
+    const nodes = root.querySelectorAll("span, div, p");
     for (const el of nodes) {
       if (el.childElementCount > 0) continue;
       const t = (el.textContent || "").trim();
@@ -411,7 +412,7 @@
         const lastEl = msgs[msgs.length - 1];
         const curText = extractFormattedMessage(lastEl);
 
-        if (curText.length >= 20 && curText === prevText) {
+        if (curText.length >= 1 && curText === prevText) {
           stableTicks++;
         } else {
           stableTicks = 0;
@@ -419,12 +420,12 @@
         }
 
         // Chế độ Nhiệm vụ (chính): có nhãn Hoàn tất/Done mới + nội dung ổn định 3s
-        if (dCount > prevDone && curText.length >= 20 && stableTicks >= 2) {
+        if (dCount > prevDone && curText.length >= 1 && stableTicks >= 2) {
           return curText;
         }
 
-        // Chế độ thường / Gem fallback: không còn nút Stop + ổn định 7.5s sau tối thiểu 8s
-        if (elapsed >= 8000 && !isStopVisible() && curText.length >= 20 && stableTicks >= 5) {
+        // Chế độ thường / Gem fallback: không còn nút Stop + ổn định 6s sau tối thiểu 6s
+        if (elapsed >= 6000 && !isStopVisible() && curText.length >= 1 && stableTicks >= 4) {
           return curText;
         }
       }
@@ -436,7 +437,11 @@
   }
 
   async function runAutomation() {
-    const claimResp = await sendRuntimeMsg({ action: "DAMBC_CLAIM_JOB" });
+    let claimResp = await sendRuntimeMsg({ action: "DAMBC_CLAIM_JOB" });
+    for (let attempt = 0; attempt < 5 && claimResp && !claimResp.claimed && claimResp.retry; attempt++) {
+      await sleep(350);
+      claimResp = await sendRuntimeMsg({ action: "DAMBC_CLAIM_JOB" });
+    }
     if (!claimResp || !claimResp.claimed || !claimResp.job) {
       return; // Tab Gemini bình thường do người dùng mở -> đứng im 100%
     }

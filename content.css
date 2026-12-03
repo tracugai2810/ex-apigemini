@@ -216,13 +216,34 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
-/* Trạng thái DAMBC đang chạy (⌛...) */
+/* Trạng thái DAMBC đang chạy (bấm để mở lại popup Gemini) & xếp hàng */
+.sa-text-btn.btn-dambc-txt.sa-dambc-running,
+.sa-mini-btn.btn-dambc.sa-dambc-running,
 .sa-text-btn.btn-dambc-txt:disabled,
 .sa-mini-btn.btn-dambc:disabled {
   background: #0f172a !important;
   color: #5eead4 !important;
   border: 1px solid rgba(20, 184, 166, 0.65) !important;
   box-shadow: 0 0 12px rgba(20, 184, 166, 0.25) !important;
+  cursor: pointer !important;
+}
+.sa-text-btn.btn-dambc-txt.sa-dambc-running:hover,
+.sa-mini-btn.btn-dambc.sa-dambc-running:hover {
+  background: #13253b !important;
+  border-color: rgba(45, 212, 191, 0.9) !important;
+  box-shadow: 0 0 14px rgba(20, 184, 166, 0.42) !important;
+}
+.sa-text-btn.btn-dambc-txt.sa-dambc-queued,
+.sa-mini-btn.btn-dambc.sa-dambc-queued {
+  background: #1c1917 !important;
+  color: #fcd34d !important;
+  border: 1px solid rgba(251, 191, 36, 0.55) !important;
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.2) !important;
+}
+.sa-text-btn.btn-dambc-txt.sa-dambc-queued:hover,
+.sa-mini-btn.btn-dambc.sa-dambc-queued:hover {
+  background: #292524 !important;
+  border-color: rgba(251, 191, 36, 0.85) !important;
 }
 
 /* Nút con dùng pointer, input chữ dùng text cursor */

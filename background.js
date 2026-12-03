@@ -526,7 +526,7 @@ const bgAiService = {
     };
   },
 
-  async getSettings() {
+  async getSettings({ skipRemoteSync = false } = {}) {
     let data = await chrome.storage.sync.get({
       geminiApiKey: '',
       geminiModel: 'gemini-3.7-flash',
@@ -566,7 +566,9 @@ const bgAiService = {
       chrome.storage.sync.set(migPatch).catch(() => {});
     }
 
-    data = await this._pullRemoteAiSettingsIfNewer(data);
+    if (!skipRemoteSync) {
+      data = await this._pullRemoteAiSettingsIfNewer(data);
+    }
     const profCfg = this._resolveSlotConfig(data, 'slotProfileModel');
 
     return {
@@ -1191,13 +1193,13 @@ const bgDambcService = {
         return { started: false, alreadyRunning: true };
       }
 
-      await chrome.storage.local.set({
-        ['sa_running_' + serial]: { startTime: Date.now(), customerName, triggerSource: 'dambc', tz }
-      });
-
       const activeCount = Object.keys(jobs).length;
       if (activeCount >= MAX_CONCURRENT_DAMBC) {
         queue.push({ ...task, queuedAt: Date.now() });
+        const pos = queue.length;
+        await chrome.storage.local.set({
+          ['sa_running_' + serial]: { startTime: Date.now(), customerName, triggerSource: 'dambc', tz, queuedPos: pos }
+        });
         await chrome.storage.session.set({ dambcJobs: jobs, dambcQueue: queue });
         acquireDambcKeepAlive('queue_' + serial);
         broadcastMessage({
@@ -1205,10 +1207,15 @@ const bgDambcService = {
           serial,
           customerName,
           triggerSource: 'dambc',
-          message: `Đang xếp hàng (#${queue.length} — tối đa ${MAX_CONCURRENT_DAMBC} popup song song)...`
+          queuePosition: pos,
+          message: `Đang xếp hàng (#${pos} — tối đa ${MAX_CONCURRENT_DAMBC} popup song song)...`
         });
-        return { started: true, queued: true, position: queue.length };
+        return { started: true, queued: true, position: pos };
       }
+
+      await chrome.storage.local.set({
+        ['sa_running_' + serial]: { startTime: Date.now(), customerName, triggerSource: 'dambc', tz, queuedPos: 0 }
+      });
 
       launchJobId = `dambc_${serial}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
       jobs[launchJobId] = {
@@ -1286,11 +1293,16 @@ const bgDambcService = {
     });
 
     for (const r of remainingForBroadcast) {
+      chrome.storage.local.get(['sa_running_' + r.serial], (d) => {
+        const cur = d?.['sa_running_' + r.serial];
+        if (cur) chrome.storage.local.set({ ['sa_running_' + r.serial]: { ...cur, queuedPos: r.position } });
+      });
       broadcastMessage({
         action: 'AI_QUE_STATUS',
         serial: r.serial,
         customerName: r.customerName,
         triggerSource: 'dambc',
+        queuePosition: r.position,
         message: `Đang xếp hàng (#${r.position} — tối đa ${MAX_CONCURRENT_DAMBC} popup song song)...`
       });
     }
@@ -1303,8 +1315,12 @@ const bgDambcService = {
   async _launchReservedJob(jobId, task) {
     const { serial, date, tz = '+07:00', question = '', customerName = '', conversationId = 'default', sapoWindowId = null } = task;
     const sendStatus = (message) => {
-      broadcastMessage({ action: 'AI_QUE_STATUS', serial, customerName, triggerSource: 'dambc', message });
+      broadcastMessage({ action: 'AI_QUE_STATUS', serial, customerName, triggerSource: 'dambc', queuePosition: 0, message });
     };
+
+    chrome.storage.local.set({
+      ['sa_running_' + serial]: { startTime: Date.now(), customerName, triggerSource: 'dambc', tz, queuedPos: 0 }
+    }).catch(() => {});
 
     acquireDambcKeepAlive(jobId);
     const qKey = 'queue_' + serial;
@@ -1314,13 +1330,14 @@ const bgDambcService = {
     }
 
     try {
-      const settings = await bgAiService.getSettings();
+      // Bỏ bước đồng bộ API Key từ Mobile vì DAMBC mở web Gemini (không cần API Key -> tiết kiệm tới 3.5s)
+      const settings = await bgAiService.getSettings({ skipRemoteSync: true });
       const base = settings.luchaoUrl || DEFAULTS.luchaoUrl;
       const baseUrl = base.endsWith('/') ? base : base + '/';
 
       sendStatus('Đang tải dữ liệu quẻ & hồ sơ...');
 
-      // 1. Gọi API Lập quẻ
+      // 1 & 2. Chạy song song API Lập quẻ + lấy Hồ sơ ngữ cảnh (local-first, chưa có mới hỏi Sheet)
       let apiUrl = `${baseUrl}api/lap-que?serial=${encodeURIComponent(serial)}`;
       if (tz) apiUrl += `&tz=${encodeURIComponent(tz)}`;
       if (date) {
@@ -1328,23 +1345,27 @@ const bgDambcService = {
         apiUrl += `&sa_date=${date.year}-${p(date.month)}-${p(date.day)}&sa_hour=${date.hour}&sa_minute=${date.min}`;
       }
 
-      const cLapQue = new AbortController();
-      const tLapQue = setTimeout(() => cLapQue.abort(), 15000);
-      let lapQueRes;
-      try {
-        lapQueRes = await fetch(apiUrl, { signal: cLapQue.signal });
-      } finally {
-        clearTimeout(tLapQue);
-      }
+      const fetchLapQue = async () => {
+        const cLapQue = new AbortController();
+        const tLapQue = setTimeout(() => cLapQue.abort(), 15000);
+        let lapQueRes;
+        try {
+          lapQueRes = await fetch(apiUrl, { signal: cLapQue.signal });
+        } finally {
+          clearTimeout(tLapQue);
+        }
+        if (!lapQueRes.ok) throw new Error(`Lỗi kết nối Lập quẻ (${lapQueRes.status})`);
+        const data = await lapQueRes.json();
+        if (!data.success || !data.copyText) {
+          throw new Error(data.error || 'Không thể lập quẻ.');
+        }
+        return data;
+      };
 
-      if (!lapQueRes.ok) throw new Error(`Lỗi kết nối Lập quẻ (${lapQueRes.status})`);
-      const lapQueData = await lapQueRes.json();
-      if (!lapQueData.success || !lapQueData.copyText) {
-        throw new Error(lapQueData.error || 'Không thể lập quẻ.');
-      }
-
-      // 2. Lấy Hồ sơ ngữ cảnh nguyên văn (ưu tiên bản local vừa tạo -> nhanh & không sợ lag Sheet)
-      const rawProfileText = await bgAiService.getRawProfileLocalFirst(settings.syncSheetUrl, conversationId, serial);
+      const [lapQueData, rawProfileText] = await Promise.all([
+        fetchLapQue(),
+        bgAiService.getRawProfileLocalFirst(settings.syncSheetUrl, conversationId, serial)
+      ]);
 
       // 3. Ghép nguyên văn: copyText + Câu hỏi + Hồ sơ
       let fullPrompt = String(lapQueData.copyText);
@@ -1365,7 +1386,14 @@ const bgDambcService = {
       if (sapoWindowId) {
         try {
           const sapoWin = await chrome.windows.get(sapoWindowId);
-          if (sapoWin && sapoWin.left !== undefined && sapoWin.top !== undefined) {
+          // Bỏ qua tọa độ ảo (-32000) khi cửa sổ Sapo đang bị thu nhỏ xuống taskbar
+          if (
+            sapoWin &&
+            sapoWin.state !== 'minimized' &&
+            sapoWin.left !== undefined && sapoWin.top !== undefined &&
+            sapoWin.left > -10000 && sapoWin.top > -10000 &&
+            sapoWin.width > 100
+          ) {
             left = Math.round(sapoWin.left + Math.max(20, (sapoWin.width - popupW) / 2) + stagger);
             top = Math.round(sapoWin.top + 50 + stagger);
           }
@@ -1447,14 +1475,19 @@ const bgDambcService = {
     return withJobsLock(async () => {
       const jobs = await this.getJobs();
       let matched = null;
+      let hasPending = false;
       for (const job of Object.values(jobs)) {
-        if (!job || job.claimed || job.pendingLaunch || !job.fullPrompt) continue;
+        if (!job || job.claimed) continue;
+        if (job.pendingLaunch || !job.fullPrompt) {
+          hasPending = true;
+          continue;
+        }
         if ((senderTabId && job.tabId === senderTabId) || (senderWinId && job.windowId === senderWinId)) {
           matched = job;
           break;
         }
       }
-      if (!matched) return { claimed: false };
+      if (!matched) return { claimed: false, retry: hasPending };
 
       matched.claimed = true;
       if (senderTabId) matched.tabId = senderTabId;
@@ -1494,7 +1527,7 @@ const bgDambcService = {
     });
   },
 
-  async handleCompleted({ jobId, serial, content, rawContent }) {
+  async handleCompleted({ jobId, serial, content, rawContent }, sender = null) {
     let job = null;
     await withJobsLock(async () => {
       const jobs = await this.getJobs();
@@ -1523,8 +1556,14 @@ const bgDambcService = {
     });
     await chrome.storage.local.remove('sa_running_' + useSerial);
 
-    if (job?.windowId) {
-      chrome.windows.remove(job.windowId).catch(() => {});
+    const targetWinId = job?.windowId || sender?.tab?.windowId || null;
+    const targetTabId = job?.tabId || sender?.tab?.id || null;
+    if (targetWinId) {
+      chrome.windows.remove(targetWinId).catch(() => {
+        if (targetTabId) chrome.tabs.remove(targetTabId).catch(() => {});
+      });
+    } else if (targetTabId) {
+      chrome.tabs.remove(targetTabId).catch(() => {});
     }
 
     releaseDambcKeepAlive(jobId, useSerial);
@@ -1679,11 +1718,45 @@ const bgDambcService = {
     // Nhả slot cho khách tiếp theo trong hàng đợi
     this.processNextInQueue().catch(() => {});
     return true;
+  },
+
+  async focusDambcPopup(serial) {
+    if (!serial) return { ok: false, status: 'not_found' };
+    const jobs = await this.getJobs();
+    for (const job of Object.values(jobs)) {
+      if (!job || job.serial !== serial) continue;
+      if (job.windowId) {
+        try {
+          await chrome.windows.update(job.windowId, { focused: true, state: 'normal', drawAttention: true });
+          if (job.tabId) chrome.tabs.update(job.tabId, { active: true }).catch(() => {});
+          return { ok: true, status: 'focused' };
+        } catch (e) {
+          // Cửa sổ đã đóng -> dọn slot và thử gọi hàng đợi
+          this.handleWindowRemoved(job.windowId).catch(() => {});
+          return { ok: false, status: 'closed' };
+        }
+      }
+      if (job.pendingLaunch) return { ok: true, status: 'launching' };
+    }
+
+    const queue = await this.getQueue();
+    const idx = queue.findIndex(q => q && q.serial === serial);
+    if (idx !== -1) {
+      return { ok: true, status: 'queued', position: idx + 1 };
+    }
+    return { ok: false, status: 'not_found' };
   }
 };
 
 // === MESSAGE HANDLER ===
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.action === 'focusDambcPopup') {
+    bgDambcService.focusDambcPopup(msg.serial)
+      .then(sendResponse)
+      .catch(() => sendResponse({ ok: false, status: 'error' }));
+    return true;
+  }
+
   if (msg.action === 'startDambc') {
     const { serial, date, tz = '+07:00', question = '', customerName = '', conversationId = 'default' } = msg;
     cleanupExpiredLocalStorage();
@@ -1724,7 +1797,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.action === 'DAMBC_COMPLETED') {
-    bgDambcService.handleCompleted(msg).then(() => sendResponse({ ok: true })).catch(() => sendResponse({ ok: false }));
+    bgDambcService.handleCompleted(msg, sender).then(() => sendResponse({ ok: true })).catch(() => sendResponse({ ok: false }));
     return true;
   }
 
