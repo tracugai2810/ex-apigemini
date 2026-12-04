@@ -39,6 +39,44 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
+/* ===== DOCK KHÁCH ĐÃ LUẬN XONG (nằm dưới vùng toast, không chiếm chỗ toast) ===== */
+.sa-done-dock {
+  position: fixed; top: calc(22px + var(--sa-toast-h, 40px)); right: 12px; z-index: 2147483646;
+  display: flex; flex-direction: column; gap: 6px;
+  width: 256px; padding: 4px; box-sizing: border-box;
+  max-height: calc(100vh - 96px); overflow-y: auto; overscroll-behavior: contain;
+  font: 600 13px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif;
+  transition: top 0.15s ease;
+}
+.sa-done-chip {
+  all: unset; box-sizing: border-box;
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; min-height: 42px; padding: 6px 12px 6px 6px;
+  border-radius: 10px; cursor: pointer;
+  background: rgba(6, 78, 59, 0.96);
+  border: 1px solid rgba(52, 211, 153, 0.5);
+  color: #ecfdf5;
+  box-shadow: 0 8px 20px rgba(2, 6, 23, 0.28);
+  backdrop-filter: blur(8px);
+  animation: sa-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+.sa-done-chip:not(.is-new) { animation: none; }
+.sa-done-chip:hover { background: rgba(4, 120, 87, 0.98); border-color: rgba(110, 231, 183, 0.9); }
+.sa-done-chip:active { transform: scale(0.98); }
+.sa-done-chip:focus-visible { outline: 2px solid #6ee7b7; outline-offset: 2px; }
+.sa-done-chip:disabled, .sa-done-chip.is-leaving { opacity: 0.5; cursor: progress; }
+.sa-done-avatar {
+  flex: 0 0 28px; width: 28px; height: 28px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(52, 211, 153, 0.22); color: #6ee7b7;
+}
+.sa-done-avatar .sa-ico { width: 15px; height: 15px; }
+.sa-done-name {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 13.5px;
+}
+
 /* ===== ORDER BADGE (VERTICAL & OUTSIDE) ===== */
 .sapo-order-wrap {
   position: relative !important;
@@ -722,6 +760,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .sapo-ao-toast,
+  .sa-done-dock,
+  .sa-done-chip,
   .sa-text-card,
   .sa-serial-group,
   .sa-popup-box,

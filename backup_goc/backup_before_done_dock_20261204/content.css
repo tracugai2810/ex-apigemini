@@ -1,0 +1,735 @@
+/* Sapo Auto v9.0 — Refined Dark Slate Studio UI */
+
+/* ===== SHARED INLINE SVG ICONS ===== */
+.sa-ico {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  display: inline-block;
+  vertical-align: middle;
+}
+.sa-btn-txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.sa-spin,
+.btn-reset-hist.is-spinning .sa-ico {
+  animation: sa-spin 0.75s linear infinite;
+}
+
+/* ===== TOAST ===== */
+.sapo-ao-toast {
+  position: fixed; top: 14px; right: 16px; z-index: 2147483647;
+  max-width: 348px; padding: 10px 14px; border-radius: 10px;
+  color: #f8fafc; font: 600 12.5px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.42);
+  animation: sa-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.sapo-ao-toast.info    { background: rgba(23, 37, 84, 0.96); border-color: rgba(96, 165, 250, 0.42); }
+.sapo-ao-toast.warning { background: rgba(69, 26, 3, 0.96);  border-color: rgba(251, 191, 36, 0.45); }
+.sapo-ao-toast.success { background: rgba(6, 78, 59, 0.96);  border-color: rgba(52, 211, 153, 0.45); }
+.sapo-ao-toast.error   { background: rgba(127, 29, 29, 0.96); border-color: rgba(248, 113, 113, 0.45); }
+@keyframes sa-in {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ===== ORDER BADGE (VERTICAL & OUTSIDE) ===== */
+.sapo-order-wrap {
+  position: relative !important;
+  overflow: visible !important;
+}
+
+.sapo-order-badge-vertical {
+  position: absolute;
+  z-index: 2147483647;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: auto;
+  user-select: none;
+}
+
+/* TRÁNH VỠ GIAO DIỆN: Chỉ can thiệp vào đúng bong bóng chat */
+.dialogue-message .content-text,
+.dialogue-message .msg-content,
+.dialogue-message [class*="dialogue-line-content"],
+.dialogue-message .content {
+  overflow: visible !important;
+  clip-path: none !important;
+}
+
+/* Đảm bảo khung chat tổng thể cho phép hiển thị tràn */
+.dialogue-message, [class*="message-list"] {
+  overflow: visible !important;
+}
+
+/* ===== TEXT SCAN CARD (COMPACT 3-ROW DARK SLATE) ===== */
+.sa-text-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: max-content;
+  min-width: 378px;
+  max-width: 432px;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.96);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow:
+    0 12px 32px rgba(2, 6, 23, 0.46),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  box-sizing: border-box;
+  pointer-events: auto;
+  animation: pop-in 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.sa-text-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+
+.sa-text-actions {
+  position: relative;
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  pointer-events: auto;
+  z-index: 2147483647;
+}
+
+.sa-text-label,
+.sa-serial-val {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: #020617 !important;
+  border: 1px solid rgba(251, 191, 36, 0.32);
+  color: #fbbf24 !important;
+  font: 700 12px/1 'Consolas', 'SFMono-Regular', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.2px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+.sa-text-label .sa-ico,
+.sa-serial-val .sa-ico {
+  width: 12px;
+  height: 12px;
+  opacity: 0.85;
+}
+.sa-text-label:hover,
+.sa-serial-val:hover {
+  border-color: #fbbf24;
+  background: #0f172a !important;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.16);
+}
+
+/* ===== UNIFIED ACTION BUTTONS (30px HEIGHT) ===== */
+.sa-text-btn,
+.sa-mini-btn {
+  border: 1px solid transparent;
+  outline: none;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 7px;
+  color: #f8fafc !important;
+  font: 600 11.5px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  text-align: center;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  box-shadow:
+    0 2px 6px rgba(2, 6, 23, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition: transform 0.14s ease, filter 0.14s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+}
+.sa-text-btn:hover,
+.sa-mini-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.08);
+}
+.sa-text-btn:active,
+.sa-mini-btn:active {
+  transform: translateY(0.5px) scale(0.98);
+  filter: brightness(0.98);
+}
+.sa-text-btn:focus-visible,
+.sa-mini-btn:focus-visible,
+.sa-scan-btn:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 1px;
+}
+
+/* Nút Ảnh */
+.sa-text-btn.btn-img,
+.sa-mini-btn.btn-a {
+  min-width: 48px;
+  padding: 0 11px;
+  background: linear-gradient(180deg, #3b82f6, #2563eb);
+  border-color: rgba(96, 165, 250, 0.35);
+  flex: 0 0 auto;
+}
+
+/* Nút Primary CTA: DAMBC */
+.sa-text-btn.btn-dambc-txt,
+.sa-mini-btn.btn-dambc {
+  min-width: 86px;
+  padding: 0 14px;
+  background: linear-gradient(135deg, #10b981, #059669);
+  border-color: rgba(52, 211, 153, 0.45);
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  box-shadow:
+    0 3px 12px rgba(16, 185, 129, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+.sa-text-btn.btn-dambc-txt:hover:not(:disabled):not(.sa-ctx-locked),
+.sa-mini-btn.btn-dambc:hover:not(:disabled):not(.sa-ctx-locked) {
+  box-shadow:
+    0 5px 16px rgba(16, 185, 129, 0.46),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+/* Trạng thái DAMBC đang chạy (bấm để mở lại popup Gemini) & xếp hàng */
+.sa-text-btn.btn-dambc-txt.sa-dambc-running,
+.sa-mini-btn.btn-dambc.sa-dambc-running,
+.sa-text-btn.btn-dambc-txt:disabled,
+.sa-mini-btn.btn-dambc:disabled {
+  background: #0f172a !important;
+  color: #5eead4 !important;
+  border: 1px solid rgba(20, 184, 166, 0.65) !important;
+  box-shadow: 0 0 12px rgba(20, 184, 166, 0.25) !important;
+  cursor: pointer !important;
+}
+.sa-text-btn.btn-dambc-txt.sa-dambc-running:hover,
+.sa-mini-btn.btn-dambc.sa-dambc-running:hover {
+  background: #13253b !important;
+  border-color: rgba(45, 212, 191, 0.9) !important;
+  box-shadow: 0 0 14px rgba(20, 184, 166, 0.42) !important;
+}
+.sa-text-btn.btn-dambc-txt.sa-dambc-queued,
+.sa-mini-btn.btn-dambc.sa-dambc-queued {
+  background: #1c1917 !important;
+  color: #fcd34d !important;
+  border: 1px solid rgba(251, 191, 36, 0.55) !important;
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.2) !important;
+}
+.sa-text-btn.btn-dambc-txt.sa-dambc-queued:hover,
+.sa-mini-btn.btn-dambc.sa-dambc-queued:hover {
+  background: #292524 !important;
+  border-color: rgba(251, 191, 36, 0.85) !important;
+}
+
+/* Nút con dùng pointer, input chữ dùng text cursor */
+.sapo-order-badge-vertical button,
+.sa-group button,
+.sa-group select,
+.sapo-order-badge-vertical select {
+  cursor: pointer !important;
+}
+.sa-group input.sa-question-input,
+.sapo-order-badge-vertical input.sa-question-input,
+.sapo-order-badge-vertical input.sa-serial-input {
+  cursor: text !important;
+}
+
+/* ===== DATETIME PICKER (SAPO CHAT) ===== */
+.sa-dt-wrap {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 5px !important;
+  height: 28px !important;
+  background: #1e293b !important;
+  border: 1px solid rgba(148, 163, 184, 0.22) !important;
+  border-radius: 7px !important;
+  padding: 0 6px 0 7px !important;
+  flex: 1 !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+  transition: border-color 0.15s ease !important;
+}
+.sa-dt-wrap:hover,
+.sa-dt-wrap:focus-within {
+  border-color: rgba(56, 189, 248, 0.55) !important;
+}
+
+.sa-dt-icon {
+  display: inline-flex !important;
+  align-items: center !important;
+  color: #94a3b8 !important;
+  line-height: 1 !important;
+  flex-shrink: 0 !important;
+}
+
+.sa-dt-input {
+  border: none !important;
+  outline: none !important;
+  background: transparent !important;
+  color: #e2e8f0 !important;
+  font: 600 11px/1 system-ui, -apple-system, "Segoe UI", sans-serif !important;
+  font-variant-numeric: tabular-nums !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  flex: 1 !important;
+  min-width: 148px !important;
+  width: auto !important;
+  height: 24px !important;
+  cursor: pointer !important;
+  box-shadow: none !important;
+  -webkit-appearance: none !important;
+  appearance: none !important;
+}
+.sa-dt-input::-webkit-calendar-picker-indicator {
+  cursor: pointer !important;
+  filter: invert(1) !important;
+  opacity: 0.55 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  transition: opacity 0.15s ease !important;
+}
+.sa-dt-input::-webkit-calendar-picker-indicator:hover {
+  opacity: 0.9 !important;
+}
+
+.sa-tz-select {
+  border: 1px solid rgba(148, 163, 184, 0.24) !important;
+  outline: none !important;
+  background: #0f172a !important;
+  color: #38bdf8 !important;
+  font: 600 10.5px/1 system-ui, -apple-system, "Segoe UI", sans-serif !important;
+  padding: 0 5px !important;
+  margin-left: 2px !important;
+  border-radius: 5px !important;
+  cursor: pointer !important;
+  height: 21px !important;
+  flex-shrink: 0 !important;
+  transition: border-color 0.15s ease, background 0.15s ease !important;
+}
+.sa-tz-select:hover, .sa-tz-select:focus {
+  border-color: #38bdf8 !important;
+  background: #020617 !important;
+}
+.sa-tz-select option {
+  background: #0f172a !important;
+  color: #f1f5f9 !important;
+}
+
+/* ===== POPUP OVERLAY ===== */
+.sa-popup-overlay {
+  position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+  background: rgba(0,0,0,0.4); backdrop-filter: blur(4px);
+  z-index: 2147483647;
+  display: flex; align-items: center; justify-content: center;
+}
+.sa-popup-overlay.sa-silent {
+  width: 1px !important; height: 1px !important;
+  opacity: 0.01 !important;
+  pointer-events: none !important;
+  left: auto !important; top: auto !important;
+  right: 0 !important; bottom: 0 !important;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  overflow: hidden !important;
+}
+.sa-popup-box {
+  width: 480px;
+  height: 90vh;
+  min-height: 600px;
+  max-height: 850px;
+  background: #1a1a1a;
+  border-radius: 16px; position: relative;
+  box-shadow: 0 10px 40px rgba(0,0,0,0.4);
+  overflow: hidden; animation: pop-in 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.2);
+  border: 1px solid #333;
+}
+.sa-popup-iframe { width: 100%; height: 100%; border: none; }
+.sa-popup-close {
+  position: absolute; top: 12px; right: 12px;
+  width: 28px; height: 28px; border-radius: 50%;
+  background: rgba(255,255,255,0.1); color: #fff; border: none;
+  font-size: 20px; cursor: pointer; z-index: 10;
+  display: flex; align-items: center; justify-content: center;
+}
+.sa-popup-close:hover { background: rgba(255,255,255,0.2); }
+@keyframes pop-in {
+  from { opacity: 0; transform: scale(0.95) translateY(3px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+/* ===== IMAGE SERIAL PILL & CARD ===== */
+.sa-serial-input-wrapper {
+  margin-top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  position: relative;
+}
+
+.sa-serial-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.94);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  box-shadow:
+    0 6px 18px rgba(2, 6, 23, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.sa-serial-pill:focus-within {
+  border-color: rgba(56, 189, 248, 0.7);
+  box-shadow:
+    0 6px 20px rgba(2, 6, 23, 0.4),
+    0 0 0 2px rgba(56, 189, 248, 0.2);
+}
+
+.sa-serial-input {
+  width: 54px;
+  height: 26px;
+  padding: 0 6px;
+  background: #0f172a;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 6px;
+  color: #f8fafc;
+  font: 700 11.5px/1 'Consolas', system-ui, monospace;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+  transition: width 0.18s ease, background 0.16s ease, border-color 0.16s ease;
+  box-sizing: border-box;
+}
+.sa-serial-input:focus {
+  width: 78px;
+  background: #020617;
+  border-color: #38bdf8;
+}
+.sa-serial-input::placeholder {
+  color: #94a3b8;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-weight: 500;
+}
+
+.sa-serial-group {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  background: rgba(15, 23, 42, 0.96);
+  backdrop-filter: blur(12px);
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow:
+    0 12px 32px rgba(2, 6, 23, 0.46),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  animation: pop-in 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+  width: 332px;
+  box-sizing: border-box;
+}
+
+.sa-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+
+.sa-card-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.sa-card-ai {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.sa-card-tools .sa-mini-btn.btn-ctx {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sa-card-ai .sa-mini-btn {
+  flex: 1;
+  height: 31px;
+  font-weight: 700;
+}
+
+/* Nút đóng (X) gọn gàng trên thẻ ảnh */
+.sa-mini-btn.btn-x {
+  background: rgba(30, 41, 59, 0.85);
+  color: #94a3b8 !important;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  min-width: 26px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  box-shadow: none;
+}
+.sa-mini-btn.btn-x:hover {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(248, 113, 113, 0.5);
+  color: #fca5a5 !important;
+  transform: none;
+  filter: none;
+}
+
+/* ===== OCR SCAN BUTTON ===== */
+.sa-scan-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(167, 139, 250, 0.4);
+  outline: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #7c3aed, #6d28d9) !important;
+  color: #ffffff;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+  box-shadow:
+    0 2px 8px rgba(124, 58, 237, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  position: relative;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+.sa-scan-btn .sa-ico {
+  width: 14px;
+  height: 14px;
+}
+.sa-scan-btn:hover {
+  transform: scale(1.06);
+  filter: brightness(1.1);
+  box-shadow: 0 4px 12px rgba(124, 58, 237, 0.55);
+}
+.sa-scan-btn:active { transform: scale(0.95); }
+.sa-scan-btn.scanning {
+  background: #0f172a !important;
+  border-color: #38bdf8 !important;
+  pointer-events: none;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.35);
+}
+.sa-scan-btn.scanning .sa-ico {
+  opacity: 0;
+}
+.sa-scan-btn.scanning::after {
+  content: '';
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  border: 2px solid rgba(56, 189, 248, 0.25);
+  border-top-color: #38bdf8;
+  border-radius: 50%;
+  animation: sa-spin 0.65s linear infinite;
+}
+@keyframes sa-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ===== QUESTION INPUT ===== */
+.sa-question-input {
+  width: 100%;
+  height: 32px;
+  box-sizing: border-box;
+  margin-top: 0;
+  padding: 0 10px;
+  background: #1e293b;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 7px;
+  color: #f8fafc;
+  font: 400 12px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif;
+  outline: none;
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+.sa-question-input:hover {
+  border-color: rgba(148, 163, 184, 0.38);
+}
+.sa-question-input:focus {
+  background: #020617;
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.24);
+}
+.sa-question-input::placeholder {
+  color: #94a3b8;
+  font-style: normal;
+}
+
+/* Auto-detected serial subtle glow */
+.sa-serial-val.auto-detected {
+  border-color: rgba(167, 139, 250, 0.55);
+  color: #fde047 !important;
+}
+
+/* Trạng thái disabled cho các nút action */
+.sa-mini-btn:disabled, .sa-text-btn:disabled {
+  cursor: not-allowed !important;
+  transform: none !important;
+  filter: none !important;
+}
+
+/* ===== NÚT HỒ SƠ NGỮ CẢNH, RESET & KHÓA DAMBC ===== */
+.sa-mini-btn.btn-ctx,
+.sa-text-btn.btn-ctx {
+  background: #1e293b !important;
+  color: #e2e8f0 !important;
+  border: 1px solid rgba(129, 140, 248, 0.45) !important;
+  white-space: nowrap;
+  padding: 0 10px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.sa-mini-btn.btn-ctx:hover:not(:disabled),
+.sa-text-btn.btn-ctx:hover:not(:disabled) {
+  background: #273549 !important;
+  border-color: rgba(129, 140, 248, 0.8) !important;
+  color: #ffffff !important;
+}
+.sa-text-actions .sa-text-btn.btn-ctx {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Nút Làm mới / Xóa ngữ cảnh (30x30px đồng bộ chiều cao) */
+.sa-mini-btn.btn-reset-hist,
+.sa-text-btn.btn-reset-hist {
+  width: 30px !important;
+  min-width: 30px !important;
+  max-width: 30px !important;
+  height: 30px !important;
+  padding: 0 !important;
+  background: rgba(30, 41, 59, 0.9) !important;
+  color: #94a3b8 !important;
+  border: 1px solid rgba(148, 163, 184, 0.25) !important;
+  box-shadow: none !important;
+  flex-shrink: 0 !important;
+}
+.sa-mini-btn.btn-reset-hist:hover:not(:disabled),
+.sa-text-btn.btn-reset-hist:hover:not(:disabled) {
+  background: #334155 !important;
+  border-color: rgba(148, 163, 184, 0.55) !important;
+  color: #f8fafc !important;
+  transform: none !important;
+}
+.sa-mini-btn.btn-reset-hist:disabled,
+.sa-text-btn.btn-reset-hist:disabled {
+  opacity: 0.45 !important;
+}
+
+/* Trạng thái Hồ sơ sẵn sàng / cảnh báo / khách mới / đang chạy */
+.sa-mini-btn.btn-ctx.sa-ctx-ready,
+.sa-text-btn.btn-ctx.sa-ctx-ready {
+  background: linear-gradient(135deg, #7c3aed, #6d28d9) !important;
+  border-color: rgba(167, 139, 250, 0.55) !important;
+  color: #ffffff !important;
+  box-shadow: 0 3px 12px rgba(124, 58, 237, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
+}
+.sa-mini-btn.btn-ctx.sa-ctx-warn,
+.sa-text-btn.btn-ctx.sa-ctx-warn {
+  background: linear-gradient(135deg, #d97706, #b45309) !important;
+  border-color: rgba(251, 191, 36, 0.5) !important;
+  color: #ffffff !important;
+  box-shadow: 0 3px 10px rgba(217, 119, 6, 0.36) !important;
+}
+.sa-mini-btn.btn-ctx.sa-ctx-new,
+.sa-text-btn.btn-ctx.sa-ctx-new {
+  background: linear-gradient(135deg, #0d9488, #0f766e) !important;
+  border-color: rgba(45, 212, 191, 0.45) !important;
+  color: #ffffff !important;
+}
+.sa-mini-btn.btn-ctx.sa-ctx-running,
+.sa-text-btn.btn-ctx.sa-ctx-running {
+  background: #0f172a !important;
+  color: #7dd3fc !important;
+  border-color: rgba(56, 189, 248, 0.6) !important;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.2) !important;
+}
+
+/* Trạng thái DAMBC đang khóa (chưa bấm Hồ sơ): sạch, rõ ý nghĩa thay vì xám đục */
+.sa-ctx-locked {
+  background: rgba(30, 41, 59, 0.72) !important;
+  color: #64748b !important;
+  border: 1px dashed rgba(148, 163, 184, 0.35) !important;
+  box-shadow: none !important;
+  opacity: 1 !important;
+  filter: none !important;
+}
+.sa-ctx-locked::before {
+  content: "";
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+  display: inline-block;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='11' x='3' y='11' rx='2'/%3E%3Cpath d='M7 11V7a5 5 0 0 1 10 0v4'/%3E%3C/svg%3E") no-repeat center / contain;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='11' x='3' y='11' rx='2'/%3E%3Cpath d='M7 11V7a5 5 0 0 1 10 0v4'/%3E%3C/svg%3E") no-repeat center / contain;
+}
+.sa-ctx-locked:hover {
+  transform: none !important;
+  filter: none !important;
+  color: #94a3b8 !important;
+  border-color: rgba(148, 163, 184, 0.55) !important;
+}
+
+/* Hiệu ứng nhắc bấm Hồ sơ khi bấm nhầm DAMBC đang khóa */
+.sa-ctx-pulse {
+  animation: sa-ctx-pulse-anim 0.48s ease-in-out 3;
+}
+@keyframes sa-ctx-pulse-anim {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 rgba(129, 140, 248, 0); }
+  50% { transform: scale(1.03); box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.65); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sapo-ao-toast,
+  .sa-text-card,
+  .sa-serial-group,
+  .sa-popup-box,
+  .sa-ctx-pulse,
+  .sa-spin,
+  .btn-reset-hist.is-spinning .sa-ico,
+  .sa-scan-btn.scanning::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

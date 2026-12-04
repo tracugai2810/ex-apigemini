@@ -19,6 +19,8 @@ const DEFAULTS = {
 const LOCAL_TTL_MS = 24 * 60 * 60 * 1000;      // 24 giờ
 const DAMBC_RUNNING_TTL_MS = 21 * 60 * 1000;   // 21 phút (2 bước x tối đa 10 phút)
 const MAX_CONCURRENT_DAMBC = 3;                // Tối đa 3 popup Gemini chạy song song
+const DAMBC_DONE_KEY = 'sa_dambc_done_list';   // Danh sách khách đã luận xong (treo ở góc phải)
+const DAMBC_DONE_MAX = 20;
 
 const LEGACY_UNUSED_SYNC_KEYS = [
   'slotOtherModel', 'slotRewriteModel',
@@ -422,6 +424,97 @@ function broadcastMessage(msg) {
       });
     }
   });
+}
+
+// === DANH SÁCH KHÁCH ĐÃ LUẬN XONG (DOCK GÓC PHẢI) ===
+let _dambcDoneChain = Promise.resolve();
+function updateDambcDoneList(mutator) {
+  _dambcDoneChain = _dambcDoneChain.then(async () => {
+    const data = await chrome.storage.local.get(DAMBC_DONE_KEY);
+    const now = Date.now();
+    let list = Array.isArray(data[DAMBC_DONE_KEY]) ? data[DAMBC_DONE_KEY] : [];
+    list = list.filter(it => it && it.conversationId && it.doneAt && (now - it.doneAt < LOCAL_TTL_MS));
+    const next = mutator(list);
+    await chrome.storage.local.set({ [DAMBC_DONE_KEY]: (Array.isArray(next) ? next : list).slice(-DAMBC_DONE_MAX) });
+  }).catch((e) => console.warn('[SA-BG] Lỗi cập nhật danh sách luận xong:', e));
+  return _dambcDoneChain;
+}
+function recordDambcDone(job, fallback = {}) {
+  const conversationId = String((job && job.conversationId) || fallback.conversationId || '').trim();
+  if (!conversationId || conversationId === 'default') return Promise.resolve();
+  const entry = {
+    conversationId,
+    serial: (job && job.serial) || fallback.serial || '',
+    customerName: (job && job.customerName) || fallback.customerName || '',
+    sapoUrl: (job && job.sapoUrl) || '',
+    doneAt: Date.now()
+  };
+  return updateDambcDoneList(list => list.filter(it => it.conversationId !== conversationId).concat([entry]));
+}
+function removeDambcDone(conversationId) {
+  return updateDambcDoneList(list => list.filter(it => it.conversationId !== conversationId));
+}
+function buildConversationUrl(tabUrl, savedUrl, conversationId) {
+  for (const raw of [savedUrl, tabUrl]) {
+    if (!raw) continue;
+    try {
+      const u = new URL(raw);
+      if (!u.hostname.includes('mysapo.net') || !u.pathname.includes('/social-channel/')) continue;
+      u.searchParams.delete('conversation_id');
+      u.searchParams.set('conversationId', conversationId);
+      if (!u.searchParams.get('tenant')) u.searchParams.set('tenant', u.hostname);
+      return u.toString();
+    } catch (e) {}
+  }
+  let host = 'janet.mysapo.net';
+  try { const t = new URL(tabUrl); if (t.hostname.includes('mysapo.net')) host = t.hostname; } catch (e) {}
+  return 'https://' + host + '/admin/apps/social-channel/social/all?conversationId=' + encodeURIComponent(conversationId) + '&tenant=' + encodeURIComponent(host);
+}
+async function jumpSapoTabToConversation(tabId, tabUrl, conversationId, savedUrl) {
+  const targetUrl = buildConversationUrl(tabUrl, savedUrl, conversationId);
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    chrome.tabs.update(tabId, { active: true }).catch(() => {});
+  } catch (e) { return; }
+
+  // Bước 1+2: GIỐNG HỆT luồng khi tắt popup Business (bấm link -> pushState/popstate -> location.href)
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    func: (url) => {
+      try {
+        const path = new URL(url).pathname + new URL(url).search;
+        const link = document.querySelector(`a[href="${path}"], a[href$="${path}"]`);
+        if (link) {
+          link.click();
+        } else {
+          window.history.pushState(null, '', url);
+          window.dispatchEvent(new PopStateEvent('popstate'));
+          setTimeout(() => { if (window.location.href !== url) window.location.href = url; }, 100);
+        }
+      } catch (e) {
+        window.location.href = url;
+      }
+    },
+    args: [targetUrl]
+  }).catch(() => {});
+
+  // Bước 3: Kiểm tra chắc chắn khung chat (iframe) đã sang đúng khách; chưa sang thì tải lại trang đúng URL
+  const idLower = conversationId.toLowerCase();
+  const isOnTarget = async () => {
+    try {
+      const results = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => location.href });
+      return (results || []).some(r => r && r.frameId !== 0 && typeof r.result === 'string' &&
+        (r.result.toLowerCase().includes('conversationid=' + idLower) || r.result.toLowerCase().includes('conversation_id=' + idLower)));
+    } catch (e) { return false; }
+  };
+  setTimeout(async () => {
+    if (await isOnTarget()) return;
+    setTimeout(async () => {
+      if (await isOnTarget()) return;
+      chrome.tabs.update(tabId, { url: targetUrl }).catch(() => {});
+    }, 2000);
+  }, 1500);
 }
 
 // === AI VAULT, SHEET & ĐỒNG BỘ 2 CHIỀU PC <-> MOBILE ===
@@ -1223,6 +1316,7 @@ const bgDambcService = {
         serial,
         conversationId: task.conversationId || 'default',
         customerName,
+        sapoUrl: task.sapoUrl || '',
         windowId: null,
         tabId: null,
         fullPrompt: '',
@@ -1265,6 +1359,7 @@ const bgDambcService = {
           serial: nextTask.serial,
           conversationId: nextTask.conversationId || 'default',
           customerName: nextTask.customerName || '',
+          sapoUrl: nextTask.sapoUrl || '',
           windowId: null,
           tabId: null,
           fullPrompt: '',
@@ -1578,6 +1673,7 @@ const bgDambcService = {
       model: 'DAMBC',
       triggerSource: 'dambc'
     });
+    recordDambcDone(job, { serial: useSerial, customerName });
 
     // Mở lượt khách tiếp theo trong hàng đợi (nếu có)
     this.processNextInQueue().catch(() => {});
@@ -1625,6 +1721,7 @@ const bgDambcService = {
         error,
         triggerSource: 'dambc'
       });
+      recordDambcDone(job);
     } else if (job && job.fullPrompt) {
       // Fallback cam -> Copy nguyên văn Quẻ + Câu hỏi + Hồ sơ & mở Gemini
       await chrome.storage.local.set({
@@ -1647,6 +1744,7 @@ const bgDambcService = {
         error,
         triggerSource: 'dambc'
       });
+      recordDambcDone(job);
     } else {
       broadcastMessage({
         action: 'AI_QUE_FAILED',
@@ -1704,6 +1802,7 @@ const bgDambcService = {
         error: 'Cửa sổ Gemini đã đóng sau Bước 1',
         triggerSource: 'dambc'
       });
+      recordDambcDone(removedJob);
     } else {
       broadcastMessage({
         action: 'AI_QUE_FAILED',
@@ -1750,6 +1849,22 @@ const bgDambcService = {
 
 // === MESSAGE HANDLER ===
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.action === 'dambcDoneJump') {
+    const conversationId = String(msg.conversationId || '').trim();
+    const tabId = sender?.tab?.id || null;
+    const tabUrl = sender?.tab?.url || '';
+    if (!conversationId) { sendResponse({ ok: false }); return true; }
+    (async () => {
+      const data = await chrome.storage.local.get(DAMBC_DONE_KEY);
+      const list = Array.isArray(data[DAMBC_DONE_KEY]) ? data[DAMBC_DONE_KEY] : [];
+      const entry = list.find(it => it && it.conversationId === conversationId) || {};
+      await removeDambcDone(conversationId);
+      if (!msg.alreadyHere && tabId) jumpSapoTabToConversation(tabId, tabUrl, conversationId, entry.sapoUrl || '');
+      sendResponse({ ok: true });
+    })().catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
   if (msg.action === 'focusDambcPopup') {
     bgDambcService.focusDambcPopup(msg.serial)
       .then(sendResponse)
@@ -1762,7 +1877,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     cleanupExpiredLocalStorage();
 
     const sapoWindowId = sender?.tab?.windowId || null;
-    bgDambcService.enqueueOrStartDambc({ serial, date, tz, question, customerName, conversationId, sapoWindowId })
+    const sapoTabId = sender?.tab?.id || null;
+    const sapoUrl = sender?.tab?.url || '';
+    bgDambcService.enqueueOrStartDambc({ serial, date, tz, question, customerName, conversationId, sapoWindowId, sapoTabId, sapoUrl })
       .then((res) => sendResponse(res))
       .catch((err) => {
         console.error('[SA-BG] Lỗi startDambc:', err);

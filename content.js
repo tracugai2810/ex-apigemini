@@ -257,9 +257,13 @@ try {
         t.textContent = m;
         t.className = "sapo-ao-toast " + (c || "info");
         t.style.display = "block";
+        try { document.documentElement.style.setProperty('--sa-toast-h', Math.max(40, t.offsetHeight) + 'px'); } catch (e) {}
         clearTimeout(self.STATE.toastTimer);
         if (duration > 0) {
-          self.STATE.toastTimer = setTimeout(() => { t.style.display = "none"; }, duration);
+          self.STATE.toastTimer = setTimeout(() => {
+            t.style.display = "none";
+            try { document.documentElement.style.removeProperty('--sa-toast-h'); } catch (e) {}
+          }, duration);
         }
       },
 
@@ -395,6 +399,76 @@ try {
             saveQuestionDraft(e.target.value);
           }
         };
+      }
+    },
+
+    // 5b. DOCK KHÁCH ĐÃ LUẬN XONG (bấm tên -> nhảy về đúng hội thoại & tự ẩn)
+    doneDock: {
+      KEY: 'sa_dambc_done_list',
+      _shownIds: new Set(),
+      _isMainFrame() { return window.innerWidth >= 600 && window.innerHeight >= 400; },
+      init() {
+        if (typeof chrome === 'undefined' || !chrome?.storage?.local) return;
+        const load = () => {
+          try { chrome.storage.local.get([this.KEY], (res) => this.render(res && res[this.KEY])); } catch (e) {}
+        };
+        if (document.body) load(); else document.addEventListener('DOMContentLoaded', load, { once: true });
+        chrome.storage.onChanged.addListener((changes, area) => {
+          if (area === 'local' && changes[this.KEY]) this.render(changes[this.KEY].newValue);
+        });
+      },
+      render(rawList) {
+        const now = Date.now();
+        const list = (Array.isArray(rawList) ? rawList : [])
+          .filter(it => it && it.conversationId && (!it.doneAt || now - it.doneAt < 86400000))
+          .sort((a, b) => (a.doneAt || 0) - (b.doneAt || 0));
+        let dock = document.getElementById('sa-done-dock');
+        if (!list.length || !this._isMainFrame()) {
+          if (dock) dock.remove();
+          this._shownIds = new Set(list.map(it => it.conversationId));
+          return;
+        }
+        if (!dock) {
+          dock = document.createElement('div');
+          dock.id = 'sa-done-dock';
+          dock.className = 'sa-done-dock';
+          dock.setAttribute('role', 'region');
+          dock.setAttribute('aria-label', 'Khách đã luận xong');
+          document.documentElement.appendChild(dock);
+        }
+        dock.textContent = '';
+        const nextIds = new Set();
+        list.forEach((item) => {
+          nextIds.add(item.conversationId);
+          const name = String(item.customerName || '').trim() || (item.serial ? ('Seri ' + item.serial) : 'Khách');
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'sa-done-chip' + (this._shownIds.has(item.conversationId) ? '' : ' is-new');
+          btn.dataset.convId = item.conversationId;
+          btn.title = 'Mở hội thoại ' + name;
+          btn.setAttribute('aria-label', btn.title);
+          const av = document.createElement('span'); av.className = 'sa-done-avatar'; av.innerHTML = SapoAuto_v1.ui.ICONS.check;
+          const nm = document.createElement('span'); nm.className = 'sa-done-name'; nm.textContent = name;
+          btn.append(av, nm);
+          btn.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); this.jump(item, name, btn); });
+          dock.appendChild(btn);
+        });
+        this._shownIds = nextIds;
+      },
+      jump(item, name, btn) {
+        const self = SapoAuto_v1;
+        if (btn.disabled) return;
+        btn.disabled = true;
+        btn.classList.add('is-leaving');
+        const alreadyHere = self.utils.getActiveConversationId() === item.conversationId;
+        try {
+          chrome.runtime.sendMessage({ action: 'dambcDoneJump', conversationId: item.conversationId, alreadyHere }, () => { void chrome.runtime.lastError; });
+          if (!alreadyHere) self.utils.toast('↪ Đang mở hội thoại ' + name + '...', 'info', 2500);
+        } catch (e) {
+          btn.disabled = false;
+          btn.classList.remove('is-leaving');
+          self.utils.toast('⚠️ Extension vừa được tải lại — hãy F5 trang Sapo rồi bấm lại.', 'warning', 5000);
+        }
       }
     },
 
@@ -1712,6 +1786,8 @@ try {
         });
       }
 
+      self.doneDock.init();
+
       // Lắng nghe Token & Page Info từ inject.js -> gửi lên BDSD (gasBankingUrl)
       window.addEventListener("message", (event) => {
         if (event.source !== window) return;
@@ -1876,7 +1952,7 @@ try {
       window.addEventListener("scroll", throttledSync, { capture: true, passive: true });
       window.addEventListener("resize", throttledSync, { capture: true, passive: true });
 
-      const EXT_MUTATION_SEL = ".sa-group, .sapo-order-badge-vertical, #sa-toast, .sa-popup-overlay";
+      const EXT_MUTATION_SEL = ".sa-group, .sapo-order-badge-vertical, #sa-toast, #sa-done-dock, .sa-popup-overlay";
       const isExtNode = (node) => {
         if (!node) return false;
         if (node.nodeType === 1) return !!(node.matches && (node.matches(EXT_MUTATION_SEL) || node.closest(EXT_MUTATION_SEL)));
