@@ -1500,7 +1500,7 @@ const bgDambcService = {
         type: 'popup',
         width: popupW,
         height: popupH,
-        focused: true,
+        focused: false,
         state: 'normal'
       };
       if (left !== undefined && top !== undefined) {
